@@ -13,6 +13,13 @@ CLOD_DISPLAY_FIELDS = [
 ]
 
 
+def check_clod_shares(params):
+    """Raise ValueError if the five shares add up to more than the whole load."""
+    total = sum(params.values())
+    if total > 100.0 + 1e-6:
+        raise ValueError(f"The cooling motor percentages add up to {total:g} %, more than 100 %.")
+
+
 def derive_clod_params(facility_type, has_lighting):
     presets = {
         "Modern - large chillers, mostly VFD elsewhere, some fixed-speed backup": {

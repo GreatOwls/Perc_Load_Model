@@ -90,6 +90,8 @@ perc-studio/
 │   │   └── perc2_dll.py         # PERC2 DLL v2.3: the PERC1 DLL page through the v2.3 simulator
 │   ├── export/                  # what the app writes out
 │   │   ├── dyr.py               # block params and the assembled .dyr file
+│   │   ├── pfd.py               # the PowerFactory .pfd: PERC and CLOD blocks, written by PowerFactory itself
+│   │   ├── pfd_models.py        # the four PERC models as PowerFactory DSL text
 │   │   └── report.py            # the HTML review report
 │   ├── presets/
 │   │   ├── ridethrough.py       # the ride-through preset library (one dict)
@@ -156,7 +158,7 @@ load_models   the models: CONs, .dyr records, simulators        (imports nothing
 presets       the ride-through preset library and its envelope geometry
 editor        what a block edits: field specs, rows, edit tracking, .dyr import
 preview       what a block's response looks like: simulation -> verdict, charts, pages
-export        what the app writes: the .dyr file and the HTML report
+export        what the app writes: the .dyr file, the PowerFactory .pfd and the HTML report
 ui            the PySide6 widgets (nothing here computes a result)
 app           plumbing: launcher, settings, resources, config, tokens
 psse, blackbox, dev    PSS/E runner contract, black-box model testing, the automation CLI
@@ -256,6 +258,10 @@ and what the response pages share is `preview/style.py` and `preview/frame.py`.
   - `dyr.py` assembles the desktop app's full `.dyr` file (`build_dyr_text`,
     from the per-model record writers in
     `load_models/`) and resolves each block's parameters (`get_it_params`, ...).
+  - `pfd.py` writes the PERC and CLOD blocks as a PowerFactory project. A worker
+    process drives the installed PowerFactory 2025 SP4 through its Python
+    module. `pfd_models.py` holds each PERC model as DSL text, which restates
+    that model's `simulation.py` in `load_models/`: change both together.
   - `report.py` builds the HTML review report (`build_html_report`) and embeds
     each block's response page from `preview/`.
 

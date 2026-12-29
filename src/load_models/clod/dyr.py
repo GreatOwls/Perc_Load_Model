@@ -1,12 +1,14 @@
 """CLOD .dyr record writer."""
 
 from ..base import get_record_scope, validate_load_id
+from .cons import check_clod_shares
 
 
 def clod_record(bus_number, load_id, params, scope="bus"):
     """One CLOD record. Like PERC1, the model name carries the record's scope
     (CLODBL/CLODOW/CLODZN/CLODAR/CLODAL - "BL" is Bus, not "baseline")."""
     validate_load_id(load_id)
+    check_clod_shares(params)
     model_name = get_record_scope(scope).model_name("CLOD")
     fields = [
         f"{bus_number}", f"'{model_name}'", f"'{load_id}'",

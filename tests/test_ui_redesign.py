@@ -4,9 +4,11 @@ facility tiles and user-defined block."""
 import importlib
 
 import pytest
-from PySide6.QtWidgets import QApplication, QLabel
+from PySide6.QtWidgets import QApplication, QFileDialog, QLabel, QMessageBox
 
 from app import build_info
+from export.dyr import build_dyr_text
+from export.report import build_html_report
 from presets.ridethrough import RIDE_THROUGH_PRESETS
 
 USER_DYR = "4021 'USRLOD' '7' 'FAKETRIP' 12 1 0 14 0 0 0.7 0.2 1.2 1.0 57 63 0.5 0.9 1.0 2.0 0 0 0 0 /\n"
@@ -230,3 +232,89 @@ def test_a_user_defined_block_is_exported_as_is(window, tmp_path):
     assert f"{state['bus_number']} 'USRLOD' '{state['load_id_it']}' 'FAKETRIP'" in text
     window._refresh_facility_tiles("vfd")
     assert window.pc_vfd_tiles["it"].value.text() == "User-defined · not simulated in preview"
+
+
+# --- cooling motors ------------------------------------------------------------------------------------------
+
+
+def _motor_mix(window):
+    state = window._state_from_post_form()
+    return [state[f"clod_adv_{key}"] for key in ("lm", "sm", "tx", "dl", "cp")]
+
+
+def test_motor_type_and_lighting_fill_the_composition(window, monkeypatch):
+    monkeypatch.setattr(window, "_confirm", lambda *a: pytest.fail("asked without edits"))
+    window.pc_motor_type.setCurrentIndex(0)
+    assert _motor_mix(window) == [60.0, 15.0, 5.0, 0.0, 15.0]
+    window.pc_motor_type.setCurrentIndex(2)
+    window.pc_motor_lighting.setChecked(True)
+    assert _motor_mix(window) == pytest.approx([12.86, 47.14, 5.0, 20.0, 5.0])
+    window.pc_motor_lighting.setChecked(False)  # rounded values are not edits
+    assert _motor_mix(window) == [15.0, 55.0, 5.0, 10.0, 5.0]
+
+
+def test_motor_choices_ask_before_replacing_typed_percentages(window, monkeypatch):
+    asked = []
+    monkeypatch.setattr(window, "_confirm", lambda title, text: asked.append(text) or False)
+    window.pc_clod_adv_pc_lm.setValue(50.0)
+    before = window.pc_motor_type.currentText()
+    window.pc_motor_type.setCurrentIndex(0)
+    window.pc_motor_lighting.setChecked(True)
+    assert len(asked) == 2 and "1 edited percentage " in asked[0]
+    assert window.pc_motor_type.currentText() == before and not window.pc_motor_lighting.isChecked()
+    assert _motor_mix(window)[0] == 50.0
+
+    monkeypatch.setattr(window, "_confirm", lambda *a: True)
+    window.pc_motor_type.setCurrentIndex(0)
+    assert _motor_mix(window) == [60.0, 15.0, 5.0, 0.0, 15.0]
+
+
+def test_cooling_motors_reach_the_dyr_and_report_when_they_have_a_share(window):
+    window.pc_motor_pct.setValue(5.0)
+    window.pc_clod_adv_pc_lm.setValue(40.0)
+    state = window._state_from_post_form()
+    assert "'CLODBL', '3', 40.00, 35.00, 5.00, 5.00, 10.00  /" in build_dyr_text(state)
+    assert "Cooling Motor Load Block" in build_html_report(state)
+    window.pc_motor_pct.setValue(0.0)
+    state = window._state_from_post_form()
+    assert "'CLODBL'" not in build_dyr_text(state) and "Cooling Motor Load Block" not in build_html_report(state)
+
+
+# --- values a model refuses ----------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(("key", "save", "load_id"), [
+    ("screening", "_save_screening_output", ""), ("screening", "_generate_screening_html_report", "Load ID S1: "),
+    ("vfd", "_save_post_output", "Load ID 2: "), ("vfd", "_generate_post_html_report", "Load ID 2: ")])
+def test_saving_says_which_value_is_refused(window, monkeypatch, key, save, load_id):
+    warnings = []
+    monkeypatch.setattr(QMessageBox, "warning", staticmethod(lambda _parent, _title, text: warnings.append(text)))
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", staticmethod(lambda *a, **k: pytest.fail("asked for a file")))
+    window.controllers[key].set_model("perc2_standard")
+    window.controllers[key].fields["Ipmin"].setValue(5.0)
+    getattr(window, save)()
+    assert len(warnings) == 1 and warnings[0].startswith(f"The file was not written. {load_id}Ipmax: Ipmax < Ipmin")
+
+
+def test_the_live_dyr_text_never_keeps_the_last_valid_record(window):
+    window.controllers["screening"].set_model("perc2_standard")
+    window._generate_screening_output()
+    assert "'PERCBL2U'" in window.screening_output.toPlainText()
+    window.controllers["screening"].fields["Ipmin"].setValue(5.0)
+    text = window.screening_output.toPlainText()
+    assert "PERCBL2U" not in text and "Ipmax < Ipmin" in text
+
+
+def test_motor_percentages_above_100_are_warned_about_and_not_saved(window, monkeypatch):
+    warnings = []
+    monkeypatch.setattr(QMessageBox, "warning", staticmethod(lambda _parent, _title, text: warnings.append(text)))
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", staticmethod(lambda *a, **k: pytest.fail("asked for a file")))
+    assert window.pc_motor_warning.isHidden()
+    window.pc_clod_adv_pc_lm.setValue(60.0)  # 60 + 35 + 5 + 5 + 10
+    message = "The cooling motor percentages add up to 115 %, more than 100 %."
+    assert not window.pc_motor_warning.isHidden() and window.pc_motor_warning.text() == message
+    for save in (window._save_post_output, window._save_post_pfd, window._generate_post_html_report):
+        save()
+    assert len(warnings) == 3 and all(text.endswith(message) for text in warnings)
+    window.pc_clod_adv_pc_lm.setValue(45.0)  # exactly 100 is fine
+    assert window.pc_motor_warning.isHidden()

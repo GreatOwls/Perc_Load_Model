@@ -71,7 +71,8 @@ summarized in the model pages under [docs/user/](docs/user/model_overview.md).
    chart: choose a voltage or frequency event, set its depth and duration, and
    check the verdict and the position against the preset's envelope.
 5. **Export** the `.dyr` with **Save .dyr...** and the HTML report with
-   **Save report...**. To inspect an existing model instead, use **Import .dyr...**.
+   **Save report...**. **Save .pfd...** exports PERC and cooling motor
+   blocks to DIgSILENT PowerFactory 2025 SP4, if it is installed. To inspect an existing model instead, use **Import .dyr...**.
 6. **Run it in PSS/E.** Add a matching static Load record (same bus and ID) to
    your power-flow case, load the `.dyr`, and confirm the model ordering
    against your installed Model Library. The app does not include PSS/E or the

@@ -5,6 +5,24 @@ section of each release is its release note for the production edition;
 **Developer** lists changes that only affect the development edition and the
 build.
 
+## Unreleased
+
+### User-facing
+
+- **Save .pfd….** Screening and Post-Commissioning export PERC blocks (PERC1 DLL, PERC1 standard, PERC2 DLL v2.3 and PERC2
+  standard) as a DIgSILENT PowerFactory project: a source, a bus, and each load with a DSL version of its model.
+  Cooling motors (CLOD) are exported as large motors, small motors and a static load, with typical motor data. It needs
+  PowerFactory 2025 SP4 on the same computer.
+- **Fixed: cooling motors missing from the `.dyr` and the report.** Post-Commissioning showed them on Review & export
+  but never wrote them. They are now written whenever the Motors share is above 0%, so the power flow case needs a
+  load with the motor load ID.
+- **Fixed: Motor facility type and the lighting box did nothing.** They now fill in the motor composition, and ask first
+  if you have edited it.
+- **Fixed: Save .dyr and Save report did nothing when a model refuses a value** (such as Ipmax below Ipmin). They now say
+  which value is wrong and that no file was written, and View .dyr shows the reason instead of not opening.
+- **Cooling motor percentages above 100 %** now show a warning on the Cooling motors step, and the `.dyr`, `.pfd` and
+  report are not written until they are corrected.
+
 ## 1.2.1 - 2026-10-26
 
 ### User-facing

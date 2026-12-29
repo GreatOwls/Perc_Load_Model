@@ -9,6 +9,7 @@ one block, Post-Commissioning's IT/UPS and VFD blocks) is a `ui.block.BlockContr
 
 from __future__ import annotations
 
+from concurrent.futures import wait
 from datetime import datetime
 from pathlib import Path
 
@@ -29,6 +30,7 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QMessageBox,
     QPlainTextEdit,
+    QProgressDialog,
     QScrollArea,
     QSpinBox,
     QStackedWidget,
@@ -52,10 +54,15 @@ from editor.model_ui import (
 )
 from editor.user_model import USER_DEFINED_ID, USER_DEFINED_LABEL
 from export.dyr import build_dyr_text
+from export.pfd import pfd_blocks, start_pfd_export
 from export.report import build_html_report
 from load_models import get_load_model
 from load_models.base import RECORD_SCOPES, record_number
-from load_models.clod.cons import CLOD_DISPLAY_FIELDS, derive_clod_params
+from load_models.clod.cons import (
+    CLOD_DISPLAY_FIELDS,
+    check_clod_shares,
+    derive_clod_params,
+)
 from preview.model import build_preview
 from ui.block import BlockController
 from ui.components import (
@@ -371,6 +378,7 @@ class MainWindow(QMainWindow):
         fl.setContentsMargins(t.GUTTER + 4, 12, t.GUTTER + 4, 12)
         fl.setSpacing(8)
         fl.addWidget(button("Save .dyr…", self._save_screening_output))
+        fl.addWidget(button("Save .pfd…", self._save_screening_pfd, kind="secondary"))
         fl.addWidget(button("Save report…", self._generate_screening_html_report, kind="secondary"))
         fl.addStretch()
         fl.addWidget(button("View .dyr", self._show_screening_dyr, kind="link"))
@@ -442,6 +450,13 @@ class MainWindow(QMainWindow):
     def _generate_screening_output(self) -> None:
         if "screening_output" not in self.__dict__:
             return
+        try:
+            text = self._screening_dyr_text()
+        except ValueError as error:  # runs on every edit, so no dialog: "View .dyr" says why there is no record
+            text = f"/ No .dyr record can be written with these values.\n/ {error}\n"
+        self.screening_output.setPlainText(text)
+
+    def _screening_dyr_text(self) -> str:
         ctrl = self.controllers["screening"]
         state = self._state_from_screening_form()
         params = ctrl.collect_params()
@@ -490,15 +505,52 @@ class MainWindow(QMainWindow):
             "/",
             get_load_model(model_id).build_dyr_record(number, state["load_id_it"], params, scope=scope),
         ]
-        self.screening_output.setPlainText("\n".join(lines) + "\n")
+        return "\n".join(lines) + "\n"
 
-    def _save_screening_output(self) -> None:
-        self._generate_screening_output()
-        text = self.screening_output.toPlainText()
-        path, _ = QFileDialog.getSaveFileName(self, "Save .dyr file", "screening_model.dyr",
-                                              "DYR Files (*.dyr);;Text Files (*.txt)")
+    def _save_text(self, title: str, build, default_name: str, filters: str) -> None:
+        """Save what `build()` returns, or say why it cannot be written (values a model's record writer refuses)."""
+        try:
+            text = build()
+        except ValueError as error:
+            QMessageBox.warning(self, title, f"The file was not written. {error}")
+            return
+        path, _ = QFileDialog.getSaveFileName(self, title, default_name, filters)
         if path:
             Path(path).write_text(text, encoding="utf-8")
+
+    def _save_screening_output(self) -> None:
+        self._save_text("Save .dyr file", self._screening_dyr_text, "screening_model.dyr",
+                        "DYR Files (*.dyr);;Text Files (*.txt)")
+
+    def _save_screening_pfd(self) -> None:
+        self._save_pfd(self._state_from_screening_report_form(), "screening_model.pfd")
+
+    def _save_pfd(self, state: dict, default_name: str) -> None:
+        try:
+            blocks, left_out = pfd_blocks(state)
+        except ValueError as error:
+            QMessageBox.warning(self, "Save .pfd", f"The .pfd file was not written. {error}")
+            return
+        if not blocks:
+            QMessageBox.warning(self, "Save .pfd", "The PowerFactory export needs a PERC or cooling motor block with more "
+                                                   "than 0 MW. User-defined models cannot be exported.")
+            return
+        path, _ = QFileDialog.getSaveFileName(self, "Save PowerFactory file", default_name, "PowerFactory Files (*.pfd)")
+        if not path:
+            return
+        progress = QProgressDialog("PowerFactory is writing the .pfd file…", None, 0, 0, self)
+        progress.setWindowTitle("Save .pfd")
+        progress.setWindowModality(Qt.ApplicationModal)
+        future = start_pfd_export(path, state["facility_name"], blocks)
+        while not wait([future], timeout=0.05).done:
+            progress.show()  # again if Esc hid it: the export can't be cancelled
+            QApplication.processEvents()
+        progress.close()
+        if error := future.exception():
+            QMessageBox.warning(self, "Save .pfd", f"The .pfd file was not written. {error}")
+        elif left_out:
+            QMessageBox.warning(self, "Save .pfd", "The .pfd file was written without these loads, because only PERC and "
+                                                   f"cooling motor blocks can be exported: {', '.join(left_out)}.")
 
     def _state_from_screening_report_form(self) -> dict:
         """Screening's single block in the shape `build_html_report` expects. `report_kind: "screening"` gives
@@ -549,10 +601,8 @@ class MainWindow(QMainWindow):
         return state
 
     def _generate_screening_html_report(self) -> None:
-        html = build_html_report(self._state_from_screening_report_form())
-        path, _ = QFileDialog.getSaveFileName(self, "Save HTML report", "screening_report.html", "HTML Files (*.html)")
-        if path:
-            Path(path).write_text(html, encoding="utf-8")
+        self._save_text("Save HTML report", lambda: build_html_report(self._state_from_screening_report_form()),
+                        "screening_report.html", "HTML Files (*.html)")
 
     # --- Post-Commissioning ------------------------------------------------------------------------------
 
@@ -789,7 +839,8 @@ class MainWindow(QMainWindow):
         cl.addWidget(self.pc_motor_lighting)
         cl.addSpacing(t.SECTION_GAP - t.FIELD_GAP)
         cl.addWidget(section_label("Motor composition"))
-        motor_defaults = derive_clod_params(self.state["motor_facility_type"], bool(self.state["motor_has_lighting"]))
+        self._motor_choice = (self.pc_motor_type.currentText(), self.pc_motor_lighting.isChecked())
+        motor_defaults = derive_clod_params(*self._motor_choice)
         form = _form()
         form.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
         for field_name, field_label in CLOD_DISPLAY_FIELDS:
@@ -798,10 +849,45 @@ class MainWindow(QMainWindow):
             caption = QLabel(field_label)
             caption.setWordWrap(True)
             form.addRow(caption, widget)
+            widget.valueChanged.connect(lambda _=None: self._update_motor_warning())
         cl.addLayout(form)
+        self.pc_motor_warning = label("", "fieldHint", wrap=True)
+        self.pc_motor_warning.setStyleSheet(f"color: {t.TRIP}; font-weight: 600;")
+        self.pc_motor_warning.setVisible(False)
+        cl.addWidget(self.pc_motor_warning)
+        self.pc_motor_type.currentIndexChanged.connect(self._on_motor_choice)
+        self.pc_motor_lighting.toggled.connect(self._on_motor_choice)
         cl.addStretch()
         pl.addWidget(self._step_footer(("VFD", STEP_VFD), ("Review & export", STEP_REVIEW)))
         return page
+
+    def _update_motor_warning(self) -> None:
+        try:
+            check_clod_shares({name: getattr(self, f"pc_clod_adv_{name.lower()}").value()
+                               for name, _label in CLOD_DISPLAY_FIELDS})
+            text = ""
+        except ValueError as error:
+            text = str(error)
+        self.pc_motor_warning.setText(text)
+        self.pc_motor_warning.setVisible(bool(text))
+
+    def _on_motor_choice(self, *_args) -> None:
+        """Fill the motor composition from the facility type and lighting box, asking before typed values are lost."""
+        spins = {name: getattr(self, f"pc_clod_adv_{name.lower()}") for name, _label in CLOD_DISPLAY_FIELDS}
+        before = derive_clod_params(*self._motor_choice)
+        n = sum(abs(spin.value() - before[name]) > 0.006 for name, spin in spins.items())  # the boxes show 2 decimals
+        if n and not self._confirm("Discard edits?", f"This choice replaces {n} edited percentage{'s' if n != 1 else ''} "
+                                                     "in the motor composition. Continue?"):
+            for widget, restore, value in ((self.pc_motor_type, self.pc_motor_type.setCurrentText, self._motor_choice[0]),
+                                           (self.pc_motor_lighting, self.pc_motor_lighting.setChecked,
+                                            self._motor_choice[1])):
+                widget.blockSignals(True)
+                restore(value)
+                widget.blockSignals(False)
+            return
+        self._motor_choice = (self.pc_motor_type.currentText(), self.pc_motor_lighting.isChecked())
+        for name, value in derive_clod_params(*self._motor_choice).items():
+            spins[name].setValue(value)
 
     def _build_post_step_review(self) -> QWidget:
         page = QWidget()
@@ -813,6 +899,7 @@ class MainWindow(QMainWindow):
         top.addWidget(label("Review & export", "panelTitle"))
         top.addStretch()
         top.addWidget(button("Save report…", self._generate_post_html_report, kind="secondary"))
+        top.addWidget(button("Save .pfd…", self._save_post_pfd, kind="secondary"))
         top.addWidget(button("Save .dyr…", self._save_post_output))
         hl.addLayout(top)
         hl.addWidget(label("Each block as it will be written to the facility .dyr and report.", "muted"))
@@ -956,7 +1043,7 @@ class MainWindow(QMainWindow):
             "motor_facility_type": self.pc_motor_type.currentText(),
             "motor_has_lighting": bool(self.pc_motor_lighting.isChecked()),
             "include_vfd_block": bool(self.state["include_vfd_block"]),
-            "include_motor_block": bool(self.state["include_motor_block"]),
+            "include_motor_block": self.pc_motor_pct.value() > 0,
             "it_advanced": True,
             "vfd_advanced": True,
             "motor_advanced": True,
@@ -1030,18 +1117,15 @@ class MainWindow(QMainWindow):
         self._review_cards(state)
 
     def _generate_post_html_report(self) -> None:
-        html = build_html_report(self._state_from_post_form())
-        path, _ = QFileDialog.getSaveFileName(self, "Save HTML report", "post_commissioning_report.html",
-                                              "HTML Files (*.html)")
-        if path:
-            Path(path).write_text(html, encoding="utf-8")
+        self._save_text("Save HTML report", lambda: build_html_report(self._state_from_post_form()),
+                        "post_commissioning_report.html", "HTML Files (*.html)")
 
     def _save_post_output(self) -> None:
-        text = build_dyr_text(self._state_from_post_form())
-        path, _ = QFileDialog.getSaveFileName(self, "Save .dyr file", "post_commissioning_model.dyr",
-                                              "DYR Files (*.dyr);;Text Files (*.txt)")
-        if path:
-            Path(path).write_text(text, encoding="utf-8")
+        self._save_text("Save .dyr file", lambda: build_dyr_text(self._state_from_post_form()),
+                        "post_commissioning_model.dyr", "DYR Files (*.dyr);;Text Files (*.txt)")
+
+    def _save_post_pfd(self) -> None:
+        self._save_pfd(self._state_from_post_form(), "post_commissioning_model.pfd")
 
 
 def render_app() -> int:

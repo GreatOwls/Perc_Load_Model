@@ -107,7 +107,11 @@ def block_dyr_record_text(session_state, block, number, load_id, params, scope):
         from editor.user_model import dyr_block_text
 
         return dyr_block_text(session_state, block, number, load_id)
-    return get_load_model(block_model_id(session_state, block)).build_dyr_record(number, load_id, params, scope=scope)
+    model = get_load_model(block_model_id(session_state, block))
+    try:
+        return model.build_dyr_record(number, load_id, params, scope=scope)
+    except ValueError as error:  # a facility has several blocks: say which one
+        raise ValueError(f"Load ID {load_id}: {error}") from error
 
 
 def user_defined_block_html(session_state, block):

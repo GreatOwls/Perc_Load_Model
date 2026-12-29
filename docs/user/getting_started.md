@@ -62,7 +62,8 @@ engineering-tool notice.
    many parameters differ from the preset ("2 edited"). **Reset to preset**
    is available once something is edited; **Revert this row** inside a row
    undoes just that row.
-4. **Export.** **Save .dyr…** writes the model; **Save report…** writes a
+4. **Export.** **Save .dyr…** writes the model; **Save .pfd…** writes it for
+   [PowerFactory](#exporting-to-powerfactory); **Save report…** writes a
    short PERC1 screening report (the load, the preset and its citation, the
    parameters, the response plots and the `.dyr` text). **View .dyr** shows
    the record text.
@@ -114,12 +115,65 @@ shows the load split.
    Hover over any parameter label to see its CON name. Under the charts,
    **Facility response to this event** shows how every block responds to
    the same event.
-3. **CLOD motors.** Only if the facility has conventional, non-VFD cooling
-   motors: sets their share of a PSS/E CLOD motor-load record.
+3. **Cooling motors.** Only if the facility has conventional, non-VFD cooling
+   motors. **Motor facility type** and the lighting box fill in the **Motor
+   composition** percentages, which you can then edit. The `.dyr` and the
+   report include the motors when their share on **Site** is above 0%.
 4. **Review & export.** A card per block (model, preset or file, edits, MW)
-   and every exported value, with **Save .dyr…** and **Save report…** (the
-   full facility report: facility summary, load composition and every
-   block).
+   and every exported value, with **Save .dyr…**, **Save .pfd…** (see
+   [Exporting to PowerFactory](#exporting-to-powerfactory)) and
+   **Save report…** (the full facility report: facility summary, load
+   composition and every block).
+
+## Exporting to PowerFactory
+
+**Save .pfd…** writes a DIgSILENT PowerFactory project with the PERC blocks (all
+four versions) and the cooling motors. It needs PowerFactory 2025 SP4 with a licence on the same computer:
+the app starts it in the background, builds a temporary project, exports it
+and deletes it again. Close PowerFactory 2025 SP4 first if it is open.
+
+The project holds a voltage source, a bus and, for each PERC block, a load
+with its MW and Mvar and a composite model (`ElmComp`) that controls it. The
+cooling motors become up to three elements: large motors, small motors and one
+static load for the rest. Their size is the facility's MW times the **Motors**
+share, split by the **Motor composition** percentages.
+
+1. In PowerFactory, import the `.pfd` file and activate the project.
+2. To try the model, add a parameter event on `Source` to an RMS simulation:
+   variable `u0` (pu) for a voltage step, `F0Hz` for a frequency step.
+3. To use it in your own network, copy the load and its composite model
+   together into your grid, connect the load, and set the composite model's
+   `Voltage` measurement to the load's bus. Copy the cooling motors with their
+   types, and set the types' rated voltage (138 kV) and frequency (60 Hz) to
+   your bus.
+
+What to know:
+
+- The models are PERC Studio's own DSL versions of the measured
+  [PERC behavior](model_overview.md), not the PSS/E models. They match the
+  live chart; they have not been compared with PSS/E directly.
+- User-defined blocks and the "Other" load are not exported; the app names the
+  loads it left out.
+- In the two standard models, `QPratio` sets how much of the Mvar the PERC block
+  carries. It is 0 by default. The rest is a fixed shunt here (Mvar follows V²
+  and stays on when the load ceases); how PSS/E treats it has not been measured.
+- The standard models always act here. PSS/E switches them off for a load below
+  5 MW, with an active-to-reactive ratio below 1.61, or on a bus at or below
+  0.97 pu at the start.
+- The reactive power, washouts and lead-lags of the standard models follow
+  Siemens' data sheet; the live chart does not show them. The washouts and
+  lead-lags of the two DLL models are not exported.
+- The cooling motors approximate PSS/E's CLOD. The motor inertias are CLOD's
+  (1.0 s large, 0.6 s small), but the motor circuit is IEEE typical data,
+  because CLOD's own is only in the PSS/E manual. Transformer exciting current
+  counts as part of the remainder, and lighting does not go out in a deep sag.
+- PERC frequency settings are on a 60 Hz base. In a 50 Hz network they act at the
+  same per-unit frequency: 58 Hz acts at 48.33 Hz.
+- Post-Commissioning has no Mvar field, so Mvar comes from a 0.99 power
+  factor.
+- With a simulation step longer than the filters (`TVM`, `TFRQ`, `TRA`, or `Tv`,
+  `Tf`, `Tt`; about 0.02 s), trip times are only as exact as the step. Use 1 ms
+  to compare with the live chart.
 
 ## Reading the live chart
 
