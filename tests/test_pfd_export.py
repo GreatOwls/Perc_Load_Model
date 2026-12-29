@@ -9,6 +9,7 @@ from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox
 
 from export.pfd import clod_static_load, pfd_blocks
 from export.pfd_models import DSL_INPUTS, DSL_MODELS, DSL_OUTPUTS
+from export.pfd_variables import VARIABLES, vardef_lines
 from load_models import get_load_model
 
 STATE = {
@@ -90,6 +91,19 @@ def test_dsl_text_is_complete(model_id):
     declared = {*model.params, *model.states, *model.internals, *DSL_INPUTS, *DSL_OUTPUTS}
     assert set(re.findall(r"[A-Za-z_]\w*", code)) - functions == declared
     assert len({name.lower() for name in declared}) == len(declared)
+
+
+@pytest.mark.parametrize("model_id", list(DSL_MODELS))
+def test_every_dsl_variable_is_described(model_id):
+    model = DSL_MODELS[model_id]
+    lines = vardef_lines(model_id, model)
+    assert max(map(len, lines)) <= 80 and all(line.count("'") == 2 for line in lines)
+    described = {line[len("vardef("):line.index(")")] for line in lines[::2]}
+    assert described == {*model.params, *model.states, *model.internals, *DSL_INPUTS, *DSL_OUTPUTS}
+    for name in described:
+        unit, title, more = VARIABLES[model_id][name]
+        assert title and 1 <= len(unit) <= 10, name  # PowerFactory rejects any other length of unit
+        assert more or name not in model.params, name
 
 
 @pytest.mark.parametrize("error", [None, RuntimeError("no licence")])

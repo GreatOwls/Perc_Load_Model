@@ -141,13 +141,34 @@ share, split by the **Motor composition** percentages.
 1. In PowerFactory, import the `.pfd` file and activate the project.
 2. To try the model, add a parameter event on `Source` to an RMS simulation:
    variable `u0` (pu) for a voltage step, `F0Hz` for a frequency step.
-3. To use it in your own network, copy the load and its composite model
-   together into your grid, connect the load, and set the composite model's
-   `Voltage` measurement to the load's bus. Copy the cooling motors with their
-   types, and set the types' rated voltage (138 kV) and frequency (60 Hz) to
-   your bus.
+3. To use it in your own network, take the template (below).
 
-What to know:
+### The template
+
+`PERC Studio load`, in the project's **Library > Templates**, holds everything
+the load needs and nothing from the test network: the bus, the loads with their
+composite models, the cooling motors, a diagram, and a **Library** folder with
+all types, the frame and the DSL models.
+
+1. In the Data Manager, copy the template to **Library > Templates** of your
+   own project.
+2. Open your grid's diagram with freeze mode off, choose **General templates**
+   in the drawing tools, select the template and click in the diagram to place it.
+3. Connect the bus to your network and set its rated voltage (138 kV) to yours.
+   If there are cooling motors, set the rated voltage and frequency (60 Hz) of
+   their types too.
+
+Placing it adds the loads you exported, at their exported MW and Mvar.
+
+### What each variable means
+
+Every parameter, input, output, state and internal variable of the DSL models
+has a unit and a short name, which PowerFactory shows in the model's dialog and
+in variable lists and plots. The **Description** page of each DSL model
+(`PERC1`, `PERC2 DLL`, `PERC1 standard`, `PERC2 standard`) lists them all with
+a longer explanation.
+
+### What to know
 
 - The models are PERC Studio's own DSL versions of the measured
   [PERC behavior](model_overview.md), not the PSS/E models. They match the

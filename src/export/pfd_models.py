@@ -48,7 +48,7 @@ _DLL_PARAMS = (
 _DLL_STATES = ("xv", "xf", "xip", "xiq", "xr")
 _DLL_INTERNALS = (
     "P0", "Q0", "pref", "qref", "vf", "df", "droop", "off", "soff", "arm", "tuv", "tov", "tuf", "tof", "suv", "sov",
-    "suf", "sof", "vin", "fin", "ruv", "rov", "ruf", "rof", "rec", "srec", "recl", "luv", "lov", "luf", "lof", "ever",
+    "suf", "sof", "vin", "fin", "ruv", "rov", "ruf", "rof", "rec", "srec", "recl", "luv", "lov", "luf", "ever",
     "tramp", "stramp", "rampu", "rampo", "fracon", "ipt", "iqt",
 )
 # PowerFactory reads at most 80 characters a line; "&" in column 1 continues the line above.
@@ -102,7 +102,6 @@ srec = soff .and. ruv>=suv .and. rov>=sov .and. ruf>=suf .and. rof>=sof
 luv = flipflop(tuv, tuv<0.5 .and. tov+tuf+tof>0.5)
 lov = flipflop(tov, tov<0.5 .and. tuv+tuf+tof>0.5)
 luf = flipflop(tuf, tuf<0.5 .and. tuv+tov+tof>0.5)
-lof = flipflop(tof, tof<0.5 .and. tuv+tov+tuf>0.5)
 stramp = select(luv, rampu, select(lov, rampo, select(luf, RUFRN1, ROFRN1)))
 """
 _PERC1_DLL_LOGIC = """\

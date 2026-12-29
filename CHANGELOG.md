@@ -5,7 +5,7 @@ section of each release is its release note for the production edition;
 **Developer** lists changes that only affect the development edition and the
 build.
 
-## Unreleased
+## 1.3.0 - 2026-12-29
 
 ### User-facing
 
@@ -13,6 +13,10 @@ build.
   standard) as a DIgSILENT PowerFactory project: a source, a bus, and each load with a DSL version of its model.
   Cooling motors (CLOD) are exported as large motors, small motors and a static load, with typical motor data. It needs
   PowerFactory 2025 SP4 on the same computer.
+- **The `.pfd` holds a template.** `PERC Studio load`, in the project's Library > Templates, has the bus, all loads and
+  their models, plus every type, frame and DSL model they need, so it can be copied to another project on its own.
+- **Every variable of the PowerFactory models is described.** All parameters, inputs, outputs, states and internal
+  variables show a unit and a name in PowerFactory, and each model's Description page explains them.
 - **Fixed: cooling motors missing from the `.dyr` and the report.** Post-Commissioning showed them on Review & export
   but never wrote them. They are now written whenever the Motors share is above 0%, so the power flow case needs a
   load with the motor load ID.

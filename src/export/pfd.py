@@ -3,7 +3,7 @@
 A .pfd is PowerFactory's own closed format, so this drives an installed PowerFactory in the background: it builds a
 temporary project (source, bus, and per PERC block a load, a voltage measurement and its DSL model from
 `pfd_models.py`), exports it, and deletes it. The cooling motors (PSS/E CLOD) become two PowerFactory motors and a
-static load.
+static load. The project's library also gets all of it but the source as a template, for use in other projects.
 """
 
 from __future__ import annotations
@@ -14,8 +14,10 @@ import re
 import sys
 from concurrent.futures import Future, ProcessPoolExecutor, ThreadPoolExecutor
 
+from app.build_info import __version__
 from export.dyr import block_model_id, get_clod_params, get_it_params, get_vfd_params
 from export.pfd_models import DSL_INPUTS, DSL_MODELS, DSL_OUTPUTS
+from export.pfd_variables import description_page, vardef_lines
 from load_models.clod.cons import check_clod_shares
 
 # shortcut: one PowerFactory version in its default folder, the only one tested; add a chooser when another is needed
@@ -29,6 +31,19 @@ CLOD_MOTORS = (
     ("PC_SM", "small motors", 0.6, 0.6, {"rstr": 0.031, "xstr": 0.10, "xm": 3.2, "rrtrA": 0.018, "xrtrA": 0.18}),
 )
 BUS_KV = 138.0
+
+# PowerFactory does not let a script create the diagram of a template, so ours starts as an emptied copy of this one.
+LIBRARY_TEMPLATE = r"\Lib\Templ\TemplLod\DIgSILENT General Load Simple.IntTemplate"
+TEMPLATE_DESCRIPTION = """\
+Written by PERC Studio {version}. It holds everything the load needs: the bus, the loads with
+their composite models, any cooling motors, and in its Library folder every type, the frame and
+the DSL models.
+
+To use it, place it in a grid and connect its bus to your network. Set the bus's rated voltage
+({kv:g} kV) to yours, and that of the motor types if there are any. The motor types are for 60 Hz.
+
+Each DSL model lists all its parameters and variables on its Description page.
+"""
 
 
 def pfd_blocks(session_state):
@@ -171,8 +186,51 @@ def _build_clod(app, grid, bus, block):
                 qlini=block["mvar"] * static_share / 100.0, bus1=_create(bus, "StaCubic", f"{name} other"))
 
 
+def _build_template(app, grid):
+    """A template in the project's library with a copy of everything in `grid` and of all it refers to."""
+    original = app.GetGlobalLibrary().SearchObject(LIBRARY_TEMPLATE)
+    template = original and app.GetProjectFolder("templ").AddCopy(original, "PERC Studio load")
+    if not template:
+        raise RuntimeError(f"PowerFactory's library has no template {LIBRARY_TEMPLATE} to start from.")
+    for old in template.GetContents():
+        if old.GetClassName() != "IntGrfnet":
+            _delete(old)
+    for old in template.GetContents("*.IntGrf", 1):
+        _delete(old)
+    for attribute, value in {
+        "shortDesc": "PERC load models from PERC Studio", "pathHelp": "", "docuRMSbal": 1, "docuRMSunbal": 0, "docuEMT": 0,
+        "desc": TEMPLATE_DESCRIPTION.format(version=__version__, kv=BUS_KV).splitlines(),
+        "typemetadata_version": [__version__], "typemetadata_changeLog": [],
+    }.items():
+        template.SetAttribute(attribute, value)
+    # Copied in one call, the copies refer to each other instead of to the grid.
+    if template.AddCopy(grid.GetContents()) is None or template.PackExternalReferences(1):
+        raise RuntimeError("PowerFactory could not fill the template.")
+    return template
+
+
+def _draw(app, grid, template):
+    """Draw the grid's diagram, which is empty in a new project, and the template's from it."""
+    diagrams, case = app.GetProjectFolder("dia"), app.GetActiveStudyCase()
+    [diagram], case_contents = diagrams.GetContents("*.IntGrfnet"), case.GetContents()
+    layout = app.GetFromStudyCase("ComSgllayout")
+    layout.pGrids = grid
+    if layout.Execute():
+        raise RuntimeError("PowerFactory could not draw the diagram.")
+    [drawn] = [d for d in diagrams.GetContents("*.IntGrfnet") if d != diagram]
+    symbols = drawn.GetContents("*.IntGrf")
+    diagram.AddCopy(symbols)
+    [graphic] = template.GetContents("*.IntGrfnet")
+    graphic.AddCopy([symbol for symbol in symbols if symbol.pDataObj.GetClassName() != "ElmVac"])
+    for symbol in graphic.GetContents("*.IntGrf"):
+        element = symbol.pDataObj
+        [symbol.pDataObj] = template.GetContents(f"{element.loc_name}.{element.GetClassName()}")
+    for leftover in (drawn, *(c for c in case.GetContents() if c not in case_contents)):
+        _delete(leftover)
+
+
 def build_project(app, project, blocks):
-    """Fill the empty, active `project` with a source, a bus and the loads of every block."""
+    """Fill the empty, active `project` with a source, a bus, the loads of every block and a template of them."""
     grid = project.GetContents("Grid.ElmNet", 1)[0]
     grid.frnom = 60.0
     models = app.GetProjectFolder("blk")
@@ -188,7 +246,8 @@ def build_project(app, project, blocks):
             models, "BlkDef", model.name, sTitle=f"{model.name}, from PERC Studio",
             sInput=[",".join(DSL_INPUTS)], sOutput=[",".join(DSL_OUTPUTS)], sStates=[",".join(model.states)],
             sParams=[",".join(model.params)], sIntern=[",".join(model.internals)],
-            sAddEquat=model.equations.splitlines())
+            sAddEquat=vardef_lines(model_id, model) + model.equations.splitlines(),
+            desc=description_page(model_id, model))
         if types[model_id].Check() == 1:
             raise RuntimeError(f"PowerFactory rejected the {model.name} model equations.")
 
@@ -204,8 +263,6 @@ def build_project(app, project, blocks):
                     pnodto=target, iconto=1, inodto=i)
 
     bus = _create(grid, "ElmTerm", "Bus", uknom=BUS_KV)
-    _create(grid, "ElmVac", "Source", Unom=BUS_KV, usetp=1.0, bus1=_create(bus, "StaCubic", "Source"),
-            leadUinput=1)  # parameter events on u0 (pu) and F0Hz then step the voltage and frequency
     for block in blocks:
         name = block["name"]
         if "clod" in block:
@@ -222,6 +279,11 @@ def build_project(app, project, blocks):
                 raise RuntimeError(f"PowerFactory stored {param} = {stored} instead of {value}.")
         by_slot = {"Voltage": voltage, "PERC": dsl, "Load": load}
         plant.pelm = [by_slot[slot.loc_name] for slot in plant.pblk]
+
+    template = _build_template(app, grid)  # before the source, which belongs to this test network only
+    _create(grid, "ElmVac", "Source", Unom=BUS_KV, usetp=1.0, bus1=_create(bus, "StaCubic", "Source"),
+            leadUinput=1)  # parameter events on u0 (pu) and F0Hz then step the voltage and frequency
+    _draw(app, grid, template)
 
 
 def write_project(project, path):

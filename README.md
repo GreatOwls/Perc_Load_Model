@@ -1,8 +1,13 @@
 # PERC Studio
 
-[![CI](https://github.com/TimThacker/perc-studio/actions/workflows/ci.yml/badge.svg)](https://github.com/TimThacker/perc-studio/actions/workflows/ci.yml)
+[![CI](https://github.com/GreatOwls/Perc_Load_Model/actions/workflows/ci.yml/badge.svg)](https://github.com/GreatOwls/Perc_Load_Model/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Python 3.13](https://img.shields.io/badge/python-3.13-blue.svg)](https://www.python.org/)
+
+This is a modified version of [PERC Studio](https://github.com/TimThacker/perc-studio) by Tim
+Thacker (CURENT, The University of Tennessee, Knoxville, with the Tennessee
+Valley Authority). It adds the export to DIgSILENT PowerFactory; see the
+[changelog](CHANGELOG.md).
 
 A desktop studio that accelerates data center modeling for transmission
 planning engineers. It takes a facility's ride-through standard and equipment
@@ -72,7 +77,8 @@ summarized in the model pages under [docs/user/](docs/user/model_overview.md).
    check the verdict and the position against the preset's envelope.
 5. **Export** the `.dyr` with **Save .dyr...** and the HTML report with
    **Save report...**. **Save .pfd...** exports PERC and cooling motor
-   blocks to DIgSILENT PowerFactory 2025 SP4, if it is installed. To inspect an existing model instead, use **Import .dyr...**.
+   blocks to DIgSILENT PowerFactory 2025 SP4, if it is installed, with a
+   template for use in other projects. To inspect an existing model instead, use **Import .dyr...**.
 6. **Run it in PSS/E.** Add a matching static Load record (same bus and ID) to
    your power-flow case, load the `.dyr`, and confirm the model ordering
    against your installed Model Library. The app does not include PSS/E or the
@@ -140,18 +146,22 @@ The app bar at the top of the window switches between:
 ## Install
 
 **Windows portable ZIP.** Download it from the
-[Releases](https://github.com/TimThacker/perc-studio/releases) page, extract it
+[Releases](https://github.com/GreatOwls/Perc_Load_Model/releases) page, extract it
 to a folder you keep, and run **Create Desktop Shortcut.cmd** once. It is the
 full desktop app and needs no Python. (An installer, `PERC-Studio-<version>-Setup.exe`,
 is attached to a release when one is built.) Releases are not yet code-signed,
 so Windows SmartScreen asks for confirmation on first run: click **More info**,
 then **Run anyway**.
 
+If the Releases page is empty, install from source or build the ZIP yourself
+([packaging/README.md](packaging/README.md)). The original project's downloads
+do not have the PowerFactory export.
+
 **From source**, with [uv](https://docs.astral.sh/uv/):
 
 ```bash
-git clone https://github.com/TimThacker/perc-studio.git
-cd perc-studio
+git clone https://github.com/GreatOwls/Perc_Load_Model.git
+cd Perc_Load_Model
 uv sync
 uv run pytest -q
 ```
@@ -159,8 +169,8 @@ uv run pytest -q
 Or without uv:
 
 ```bash
-git clone https://github.com/TimThacker/perc-studio.git
-cd perc-studio
+git clone https://github.com/GreatOwls/Perc_Load_Model.git
+cd Perc_Load_Model
 python -m venv .venv
 .venv\Scripts\activate          # Windows
 source .venv/bin/activate       # macOS/Linux
@@ -266,8 +276,8 @@ If you use PERC Studio in your work, please cite it using the metadata in
 
 ## Contact
 
-Point of contact: Tim Thacker, <tthacke3@vols.utk.edu>.
+Point of contact for the original PERC Studio: Tim Thacker, <tthacke3@vols.utk.edu>.
 
-Bug reports and feature requests:
-[GitHub Issues](https://github.com/TimThacker/perc-studio/issues). For
+Bug reports and feature requests for this version:
+[GitHub Issues](https://github.com/GreatOwls/Perc_Load_Model/issues). For
 security issues, see [SECURITY.md](SECURITY.md).
