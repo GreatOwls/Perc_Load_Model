@@ -3,11 +3,14 @@
 import importlib
 import re
 from concurrent.futures import Future
+from itertools import pairwise
 
 import pytest
 from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox
 
 from export.pfd import clod_static_load, pfd_blocks
+from export.pfd_diagram import BOX, split
+from export.pfd_diagram import layout as lay_out
 from export.pfd_models import DSL_INPUTS, DSL_MODELS, DSL_OUTPUTS
 from export.pfd_variables import VARIABLES, vardef_lines
 from load_models import get_load_model
@@ -63,7 +66,7 @@ def test_what_is_not_a_motor_becomes_one_static_load():
 def test_every_perc_version_is_exported(model_id, name):
     blocks, left_out = pfd_blocks({**STATE, "it_model_id": model_id, "include_vfd_block": False})
     assert [(b["name"], b["model_id"]) for b in blocks] == [(name, model_id)] and left_out == []
-    assert tuple(blocks[0]["params"]) == DSL_MODELS[model_id].params
+    assert set(blocks[0]["params"]) == set(get_load_model(model_id).con_names)  # every PSS/E value
 
 
 def test_values_psse_changes_silently_are_changed_here_too():
@@ -84,13 +87,50 @@ def test_meaningless_values_are_refused_by_name():
 def test_dsl_text_is_complete(model_id):
     model = DSL_MODELS[model_id]
     assert max(map(len, model.equations.splitlines())) <= 80  # PowerFactory cuts longer lines
-    assert set(model.params) <= set(get_load_model(model_id).con_names)
-    code = "\n".join(line for line in model.equations.splitlines() if not line.startswith("!"))
+    assert sorted((*model.params, *model.unused)) == sorted(get_load_model(model_id).con_names)
+    code = "\n".join(line for line in model.equations.splitlines() if not line.startswith(("!", "#")))
     functions = {"inc", "min", "max", "pow", "lim", "select", "lastvalue", "picdro_const", "flipflop", "reset", "and", "or",
                  "sqrt", "sqr"}
     declared = {*model.params, *model.states, *model.internals, *DSL_INPUTS, *DSL_OUTPUTS}
     assert set(re.findall(r"[A-Za-z_]\w*", code)) - functions == declared
-    assert len({name.lower() for name in declared}) == len(declared)
+    assert len({name.lower() for name in (*declared, *model.unused)}) == len(declared) + len(model.unused)
+
+
+@pytest.mark.parametrize("model_id", list(DSL_MODELS))
+def test_the_diagram_holds_the_whole_model(model_id):
+    model = DSL_MODELS[model_id]
+    general, blocks = split(model)
+    drawn = [line for block in blocks for line in block.lines]
+    written = [line for line in model.equations.splitlines() if not line.startswith("# ")]
+    assert sorted(line for line in (*general, *drawn) if not line.startswith("!")) == sorted(
+        line for line in written if not line.startswith("!"))
+    assert not [line for line in drawn if line.startswith("inc(")]
+    outputs = [name for block in blocks for name in block.outputs]
+    assert len(set(outputs)) == len(outputs) and set(DSL_OUTPUTS) <= set(outputs)
+    for block in blocks:
+        assert set(block.inputs) <= {*outputs, *DSL_INPUTS} and not set(block.inputs) & set(block.outputs), block.name
+        assert block.inputs or block.outputs
+    assert sorted(name for block in blocks for name in block.states) == sorted(model.states)  # a state has one home
+
+
+@pytest.mark.parametrize("model_id", list(DSL_MODELS))
+def test_the_diagram_is_readable(model_id):
+    _general, blocks = split(DSL_MODELS[model_id])
+    plan = lay_out(blocks)
+    pieces = [(signal, *sorted(piece)) for signal, lines in plan.lines.items() for _start, _end, points in lines
+              for piece in pairwise(points)]
+    assert all(x0 == x1 or y0 == y1 for _signal, (x0, y0), (x1, y1) in pieces)
+    for signal, (x0, y0), (x1, y1) in pieces:
+        for name, (x, y, height) in plan.boxes.items():  # no line runs through a block
+            assert (x1 <= x - BOX / 2 or x0 >= x + BOX / 2 or y1 <= y - height / 2 or y0 >= y + height / 2), (signal, name)
+        for other, (a0, b0), (a1, b1) in pieces:  # lines of two signals may cross but not lie on each other
+            if other != signal:
+                assert not (y0 == y1 == b0 == b1 and x0 < a1 and a0 < x1), (signal, other)
+                assert not (x0 == x1 == a0 == a1 and y0 < b1 and b0 < y1), (signal, other)
+    for signal, lines in plan.lines.items():
+        for (start, pin_from), (end, pin_to), points in lines:
+            assert start is None or points[0][1] == plan.pins[start][1][pin_from], signal
+            assert end is None or points[-1][1] == plan.pins[end][0][pin_to], signal
 
 
 @pytest.mark.parametrize("model_id", list(DSL_MODELS))
@@ -99,7 +139,7 @@ def test_every_dsl_variable_is_described(model_id):
     lines = vardef_lines(model_id, model)
     assert max(map(len, lines)) <= 80 and all(line.count("'") == 2 for line in lines)
     described = {line[len("vardef("):line.index(")")] for line in lines[::2]}
-    assert described == {*model.params, *model.states, *model.internals, *DSL_INPUTS, *DSL_OUTPUTS}
+    assert described == {*model.params, *model.unused, *model.states, *model.internals, *DSL_INPUTS, *DSL_OUTPUTS}
     for name in described:
         unit, title, more = VARIABLES[model_id][name]
         assert title and 1 <= len(unit) <= 10, name  # PowerFactory rejects any other length of unit

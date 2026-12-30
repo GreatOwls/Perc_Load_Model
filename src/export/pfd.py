@@ -2,12 +2,14 @@
 
 A .pfd is PowerFactory's own closed format, so this drives an installed PowerFactory in the background: it builds a
 temporary project (source, bus, and per PERC block a load, a voltage measurement and its DSL model from
-`pfd_models.py`), exports it, and deletes it. The cooling motors (PSS/E CLOD) become two PowerFactory motors and a
-static load. The project's library also gets all of it but the source as a template, for use in other projects.
+`pfd_models.py`, as a block diagram), exports it, and deletes it. The cooling motors (PSS/E CLOD) become two
+PowerFactory motors and a static load. The project's library also gets all of it but the source as a template, for use
+in other projects.
 """
 
 from __future__ import annotations
 
+import math
 import multiprocessing
 import os
 import re
@@ -16,6 +18,7 @@ from concurrent.futures import Future, ProcessPoolExecutor, ThreadPoolExecutor
 
 from app.build_info import __version__
 from export.dyr import block_model_id, get_clod_params, get_it_params, get_vfd_params
+from export.pfd_diagram import BOX, LABEL, PAGES, Block, layout, split
 from export.pfd_models import DSL_INPUTS, DSL_MODELS, DSL_OUTPUTS
 from export.pfd_variables import description_page, vardef_lines
 from load_models.clod.cons import check_clod_shares
@@ -34,6 +37,8 @@ BUS_KV = 138.0
 
 # PowerFactory does not let a script create the diagram of a template, so ours starts as an emptied copy of this one.
 LIBRARY_TEMPLATE = r"\Lib\Templ\TemplLod\DIgSILENT General Load Simple.IntTemplate"
+# The text formats of PowerFactory's own block diagrams.
+TEXT_FORMATS = r"\Sys\Standard.IntPrj\Settings.SetFold\Formats.SetFoldform\Grf\{}.IntFormsel"
 TEMPLATE_DESCRIPTION = """\
 Written by PERC Studio {version}. It holds everything the load needs: the bus, the loads with
 their composite models, any cooling motors, and in its Library folder every type, the frame and
@@ -74,7 +79,7 @@ def pfd_blocks(session_state):
             "model_id": model_id,
             "mw": total_mw * pct / 100.0,
             "mvar": total_mvar * pct / 100.0,
-            "params": {name: float(params[name]) for name in model.params},
+            "params": {name: float(params[name]) for name in (*model.params, *model.unused)},
         })
     if (pct := session_state["pct_cooling_motor"]) * total_mw > 0:
         clod = get_clod_params(session_state)
@@ -229,6 +234,92 @@ def _draw(app, grid, template):
         _delete(leftover)
 
 
+def _build_dsl_type(app, folder, model_id):
+    """The DSL model type as a block diagram: a DSL macro per block, and the signals between them."""
+    model = DSL_MODELS[model_id]
+    general, blocks = split(model)
+    in_blocks = {name for block in blocks for name in (*block.params, *block.outputs, *block.internals)}
+    dsl_type = _create(
+        folder, "BlkDef", model.name, sTitle="load model, from PERC Studio",
+        sInput=[",".join(DSL_INPUTS)], sOutput=[",".join(DSL_OUTPUTS)],
+        sAddParam=[",".join(n for n in (*model.params, *model.unused) if n not in in_blocks)],
+        sAddInter=[",".join(n for n in model.internals if n not in in_blocks)],
+        sAddEquat=vardef_lines(model_id, model) + general, desc=description_page(model_id, model))
+    macros, references = _create(dsl_type, "IntFolder", "Used Macros"), {}
+    for order, block in enumerate(blocks):
+        texts = {"sParams": [",".join(block.params)], "sStates": [",".join(block.states)],
+                 "sIntern": [",".join(block.internals)]}
+        macro = _create(macros, "BlkDef", block.name, isMacro=1, sInput=[",".join(block.inputs)],
+                        sOutput=[",".join(block.outputs)], sAddEquat=block.lines, **texts)
+        references[block.name] = _create(dsl_type, "BlkRef", block.name, typ_id=macro, order=order, **texts)
+    _connect(app, dsl_type, blocks, references)
+    if dsl_type.Check() == 1:
+        raise RuntimeError(f"PowerFactory rejected the {model.name} model equations.")
+    return dsl_type
+
+
+def _build_frame(app, folder):
+    """The composite model frame: the voltage measurement feeds the DSL model, which controls the load."""
+    frame = _create(folder, "BlkDef", "PERC Frame", sTitle="voltage measurement, DSL model and load",
+                    level=0)  # as in PowerFactory's own frames: at a higher level its check looks for equations
+    blocks = [Block("Voltage", 1, 1, outputs=list(DSL_INPUTS)),
+              Block("PERC", 2, 1, inputs=list(DSL_INPUTS), outputs=list(DSL_OUTPUTS)),
+              Block("Load", 3, 1, inputs=list(DSL_OUTPUTS))]
+    more = {"Voltage": {"filtmod": "StaVmea*"}, "PERC": {"filtmod": "ElmDsl*"},
+            "Load": {"filtmod": "ElmLod*", "isLocal": 0, "isMain": 1}}
+    slots = {b.name: _create(frame, "BlkSlot", b.name, order=i, sInput=[",".join(b.inputs)], sOutput=[",".join(b.outputs)],
+                             **more[b.name]) for i, b in enumerate(blocks)}
+    _connect(app, frame, blocks, slots, shape="QSlot", text_format="blockslot")
+    return frame
+
+
+def _connect(app, owner, blocks, elements, shape="QBlock", text_format="block"):
+    """Make the signals between `owner`'s blocks (or slots), and draw its diagram."""
+    plan, elements = layout(blocks), {None: owner, **elements}
+    formats = {name: app.GetGlobalLibrary().SearchObject(TEXT_FORMATS.format(name)) for name in (text_format, "Label", "dfblk")}
+    graphic = _create(owner, "IntGrfnet", owner.loc_name, sSymFile="BlkSyms.dig", iType=1, pDataFolder=owner)
+    _create(_create(graphic, "IntFolder", "Settings"), "SetGrfpage", "Format", aDrwFrm=plan.page, iDrwFrm=1)
+
+    def symbol(name, kind, x, y, element=None, wide=1.0, high=1.0, **more):
+        return _create(graphic, "IntGrf", name, sSymNam=kind, pDataObj=element, rCenterX=x, rCenterY=y, rSizeX=wide,
+                       rSizeY=high, iCol=1, iVis=1, iCollapsed=1, iIndLS=1, **{"iLevel": 1, **more})
+
+    def text(parent, name, text_format, chars, **more):
+        _create(parent, "SetVitxt", name, format=formats[text_format], chars=chars, **{
+            "iLines": 1, "ifont": 2, "iCol": 1, "iLinSt": 1, "iArrowVis": 1, "iBoxRefPt": -1, "iHorAlignPar": 1,
+            "iVerAlignPar": 1, "iOrient": 1, "zlvl": 1, **more})
+
+    middle_x, middle_y = (size / 2 for size in PAGES[plan.page])
+    wide, high, border = middle_x / 140, middle_y / 100, []  # PowerFactory stretches the border to the page anyway
+    for signal, lines in plan.lines.items():
+        for i, ((start, pin_from), (end, pin_to), points) in enumerate(lines):
+            element = _create(owner, "BlkSig", f"{signal}({i})" if i else signal,
+                              pnodfrom=elements[start], iconfrom=2 if start else 1, inodfrom=pin_from,
+                              pnodto=elements[end], iconto=1 if end else 2, inodto=pin_to)
+            if start is None and i == 0:
+                border.append(f"CONPOINT,2,{pin_from},3,-140.000,{(points[0][1] - middle_y) / high:.3f}")
+            if end is None:
+                border.append(f"CONPOINT,1,{pin_to},9,140.000,{(points[-1][1] - middle_y) / high:.3f}")
+            at = (points[-1][0] - LABEL * 0.7, points[-1][1])  # the signal's name goes there: no other line crosses it
+            line = symbol(element.loc_name, "Connector", *at, element, iLevel=10, iRot=90, iOrtho=1)
+            for name, nr, way in (("GCO_1", -1, [at, *points[-2::-1]]), ("GCO_2", 1, [at, points[-1]])):
+                _create(line, "IntGrfcon", name, iDatConNr=nr, iLinSt=1, points=[list(point) for point in way])
+            text(line, "lnam_Connector", "Label", 12, do_rot=3, glvl=2, center_x=-2.0, iKeepPos=1, rotate=math.pi / 2)
+    for i, (x, y) in enumerate(plan.dots):
+        symbol(f"Branch {i + 1}", "__CROSSPOINT__", x, y, iLevel=10)
+    whole = symbol("Border", "ThisBlock", middle_x, middle_y, owner, wide, high, sAttr=border, iOrtho=1)
+    text(whole, "dfblkThisBlock", "dfblk", 40, ifont=5, do_rot=1, glvl=2, center_x=5.0, center_y=-10.0, iBoxRefPt=5,
+         iParRefPt=4, iOrient=5, iVerAlignPar=2)
+    for block in blocks:
+        x, y, height = plan.boxes[block.name]
+        high = height / 20
+        pins = [f"CONPOINT,{end.format(i)},{(pin - y) / high:.3f}"
+                for end, ys in zip(("2,{},3,-10.000", "1,{},9,10.000"), plan.pins[block.name], strict=True)
+                for i, pin in enumerate(ys)]
+        box = symbol(block.name, shape, x, y, elements[block.name], BOX / 20, high, sAttr=pins, iOrtho=1)
+        text(box, f"block{shape}", text_format, 24, iLines=3, do_rot=1, glvl=4)
+
+
 def build_project(app, project, blocks):
     """Fill the empty, active `project` with a source, a bus, the loads of every block and a template of them."""
     grid = project.GetContents("Grid.ElmNet", 1)[0]
@@ -241,27 +332,9 @@ def build_project(app, project, blocks):
 
     types = {}
     for model_id in dict.fromkeys(block["model_id"] for block in blocks if "clod" not in block):
-        model = DSL_MODELS[model_id]
-        types[model_id] = _create(
-            models, "BlkDef", model.name, sTitle=f"{model.name}, from PERC Studio",
-            sInput=[",".join(DSL_INPUTS)], sOutput=[",".join(DSL_OUTPUTS)], sStates=[",".join(model.states)],
-            sParams=[",".join(model.params)], sIntern=[",".join(model.internals)],
-            sAddEquat=vardef_lines(model_id, model) + model.equations.splitlines(),
-            desc=description_page(model_id, model))
-        if types[model_id].Check() == 1:
-            raise RuntimeError(f"PowerFactory rejected the {model.name} model equations.")
+        types[model_id] = _build_dsl_type(app, models, model_id)
 
-    frame = _create(models, "BlkDef", "PERC Frame")
-    measure = _create(frame, "BlkSlot", "Voltage", filtmod="StaVmea*", sOutput=[",".join(DSL_INPUTS)], order=0)
-    control = _create(frame, "BlkSlot", "PERC", filtmod="ElmDsl*", sInput=[",".join(DSL_INPUTS)],
-                      sOutput=[",".join(DSL_OUTPUTS)], order=1)
-    driven = _create(frame, "BlkSlot", "Load", filtmod="ElmLod*", sInput=[",".join(DSL_OUTPUTS)], order=2,
-                     isLocal=0, isMain=1)
-    for source, target, signals in ((measure, control, DSL_INPUTS), (control, driven, DSL_OUTPUTS)):
-        for i, signal in enumerate(signals):
-            _create(frame, "BlkSig", signal, pnodfrom=source, iconfrom=2, inodfrom=i,
-                    pnodto=target, iconto=1, inodto=i)
-
+    frame = _build_frame(app, models)
     bus = _create(grid, "ElmTerm", "Bus", uknom=BUS_KV)
     for block in blocks:
         name = block["name"]

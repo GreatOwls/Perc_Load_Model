@@ -32,6 +32,13 @@ _SHARED: Variables = {
             "On the block's MVA base, after the converter lag. Reactive power is voltage times this."),
     "xr": ("pu", "Reconnect ramp: 0 at its start, 1 when finished",
            "Reset to 0 whenever the load is off; rises in a straight line over the ramp time once it reconnects."),
+    "vm": ("pu", "Measured voltage, as the voltage checks see it", "The state xv, passed on to other blocks."),
+    "wp": ("pu", "Change of active power from the voltage washout", "On the MVA base."),
+    "wq": ("pu", "Change of reactive power from the voltage washout", "On the MVA base."),
+    "ipt": ("pu", "Active current order", "On the MVA base, after the limits and fracon, before the converter lag."),
+    "iqt": ("pu", "Reactive current order", "On the MVA base, after the limits and fracon, before the converter lag."),
+    "ip": ("pu", "Active current the load draws", "The state xip, passed on to the block that works out the power."),
+    "iq": ("pu", "Reactive current the load draws", "The state xiq, passed on to the block that works out the power."),
     "vf": ("pu", "Measured voltage, at least 0.001 pu", "xv, kept above zero because the current orders divide by it."),
     "off": ("0/1", "1 while the load is ceased", "Set by a trip or cease, cleared by rec."),
     "rec": ("0/1", "1 at the moment the load reconnects", "Ends off and starts the ramp xr."),
@@ -58,6 +65,14 @@ _DLL: Variables = {
     "TVM": ("s", "Voltage filter time constant", "Between u and xv. Below 0.001 s the model uses 0.001 s."),
     "TFRQ": ("s", "Frequency filter time constant", "Between fe and xf. Below 0.001 s the model uses 0.001 s."),
     "TRA": ("s", "Converter current lag", "Between the current orders and the current. At least 0.001 s is used."),
+    "KWASHA": ("pu*s", "P-path washout gain",
+               "Washout sK/(1+sT) on the unfiltered bus voltage, added to the active power order. 0 turns it off."),
+    "TWASHA": ("s", "P-path washout time constant", "0 turns the washout off."),
+    "KWASHQ": ("pu*s", "Q-path washout gain",
+               "Washout sK/(1+sT) on the unfiltered bus voltage, added to the reactive power order. 0 turns it off."),
+    "TWASHQ": ("s", "Q-path washout time constant", "0 turns the washout off."),
+    "TA": ("s", "P-path lead time constant", "Lead-lag (1+sTA)/(1+sTB). Equal values cancel out."),
+    "TB": ("s", "P-path lag time constant", "0 turns the lead-lag off here; in PSS/E, TA must then be 0 too."),
     "CMTDELAY": ("s", "Communication delay added to every trip delay", "0 for none."),
     "CMTDELAYC": ("s", "Communication delay added to every reconnect delay", "0 for none."),
     "FCEASE": ("pu", "Fraction of the load that trips", "0 to 1. 0 turns every trip off."),
@@ -90,6 +105,13 @@ _DLL: Variables = {
     "pref": ("pu", "Active power order at 1 pu voltage",
              "In pu of P0. Set at the start so that the load draws P0, unless IPMAXA limits it."),
     "qref": ("pu", "Reactive power order at 1 pu voltage", "In pu of P0. Set at the start so that the load draws Q0."),
+    "xwp": ("pu", "Washout filter of the active power path", "u behind the time constant TWASHA."),
+    "xlp": ("pu", "Lead-lag filter of the active power path", "On the MVA base, behind the time constant TB."),
+    "xwq": ("pu", "Washout filter of the reactive power path", "u behind the time constant TWASHQ."),
+    "ap": ("pu", "Active power order before the lead-lag", "On the MVA base: pref x LFM with droop, plus washout."),
+    "aq": ("pu", "Reactive power order before the lead-lag", "On the MVA base: qref x LFM plus washout."),
+    "yp": ("pu", "Active power order after the lead-lag", "On the MVA base."),
+    "yq": ("pu", "Reactive power order after the lead-lag", "On the MVA base. PERC1 has no reactive lead-lag."),
     "df": ("Hz", "Frequency deviation from 60 Hz", ""),
     "droop": ("pu", "Change of active power from frequency droop", "In pu of the load."),
     "arm": ("0/1", "1 while the trip timers may run", "No trip stage has tripped yet and FCEASE is above 0."),
@@ -117,9 +139,15 @@ _DLL: Variables = {
     "rampo": ("s", "Ramp time used after an overvoltage trip", "RAMPUA; PERC2 DLL multiplies it by LFM."),
     "stramp": ("s", "Ramp time of the latest kind of trip", ""),
     "tramp": ("s", "Ramp time in use", "stramp, or the momentary cessation ramp in PERC2 DLL. At least 0.001 s is used."),
-    "ipt": ("pu", "Active current order", "On the MVA base, after the limits and fracon, before the converter lag."),
-    "iqt": ("pu", "Reactive current order", "On the MVA base, after the limits and fracon, before the converter lag."),
-    # PERC2 DLL only
+    "fm": ("Hz", "Measured frequency, as the frequency checks see it", "The state xf, passed on to other blocks."),
+    "ipo": ("pu", "Active current order before the limits", "On the MVA base."),
+    "iqo": ("pu", "Reactive current order before the limits", "On the MVA base."),
+    "ipl": ("pu", "Active current order after the limits", "On the MVA base, before fracon and the converter lag."),
+    "iql": ("pu", "Reactive current order after the limits", "On the MVA base, before fracon and the converter lag."),
+    # PERC2 DLL only (PERC1 has the four from VLBLK to TDELY, but does not use them)
+    "TAQ": ("s", "Q-path lead time constant", "Lead-lag (1+sTAQ)/(1+sTBQ). Equal values cancel out."),
+    "TBQ": ("s", "Q-path lag time constant", "0 turns the lead-lag off here; in PSS/E, TAQ must then be 0 too."),
+    "xlq": ("pu", "Lead-lag filter of the reactive power path", "On the MVA base, behind the time constant TBQ."),
     "MCFLAG": ("0/1", "Momentary cessation: 1 = on, 0 = off", "PSS/E's ICON(M+1)."),
     "VLBLK": ("pu", "Momentary cessation: ceases below this voltage", "Without a delay."),
     "VUBLK": ("pu", "Momentary cessation: ceases above this voltage", "Without a delay."),
@@ -150,6 +178,23 @@ for _i, _n in enumerate(("", "1", "2", "3"), 1):
         f"TDUA{_n}": ("s", f"Overvoltage trip stage {_i}: delay", "Restarts when the voltage recovers."),
     }
 
+# The values PSS/E stores but the DLLs do not use.
+_DLL |= {
+    "FREQ50": ("0/1", "50 Hz system", "PSS/E's ICON(M)."),
+    "FRA": ("-", "Fraction of the load in channel A", "The model's document requires 1."),
+    "VNOMA": ("pu", "Nominal voltage of channel A", "The model's document requires 1."),
+}
+for _c in "ABCD":
+    _DLL |= {f"ZETA{_c}": ("-", f"Channel {_c}: damping ratio", ""), f"WNA{_c}": ("-", f"Channel {_c}: natural frequency", "")}
+for _c in "BCD":
+    _DLL |= {f"{_n[:-1]}{_c}": (_DLL[_n][0], f"Channel {_c}: as {_n} of channel A", "") for _n in (
+        "VDPA", "DMA", "TDRA", "VRPA", "RAMPA", "DROOPA", "KWASHA", "TWASHA", "FRA", "NPA", "VNOMA", "IPMAXA", "IPMINA",
+        "IQMAXA", "IQMINA", "TRA", "NQA", "DBA", "VDUA", "TDUA", "VRUPA", "TRUPA", "RAMPUA")}
+    _DLL |= {f"{_n}{_c}": ("s", f"Channel {_c}: as {_n} of channel A", "") for _n in ("TA", "TB")}
+for _i in "234":
+    _DLL |= {f"{_n[:-1]}{_i}": (_DLL[_n][0], f"Frequency stage {_i}: as {_n} of stage 1", "") for _n in (
+        "FUFTP1", "TUFTP1", "FUFRN1", "TUFRN1", "RUFRN1", "FOFTP1", "TOFTP1", "FOFRN1", "TOFRN1", "ROFRN1")}
+
 _STANDARD: Variables = {
     **_SHARED,
     "xf": ("pu", "Measured frequency deviation, after the frequency filter", "0 is nominal frequency, 0.01 is 0.6 Hz."),
@@ -162,6 +207,9 @@ _STANDARD: Variables = {
            "The part of Q0 that QPratio does not cover. It follows voltage squared and stays on when the load ceases."),
     "hold": ("0/1", "1 while a cease waits out Tdelay", "Pauses the ramp. Always 0 in PERC2 standard."),
     "rampt": ("s", "Ramp time in use", "At least 0.001 s is used."),
+    "fm": ("pu", "Measured frequency deviation, as the droop sees it", "The state xf, passed on to other blocks."),
+    "ipi": ("pu", "Active current order before the limits", "On the MVA base."),
+    "iqi": ("pu", "Reactive current order before the limits", "On the MVA base."),
     "dfe": ("pu", "Frequency deviation beyond the droop deadband", ""),
     "droop": ("pu", "Change of active power from frequency droop", "On the MVA base."),
     "ap": ("pu", "Active power order before the lead-lag", "On the MVA base: Ldfact plus droop plus washout."),
@@ -252,12 +300,15 @@ VARIABLES: dict[str, Variables] = {
 }
 
 
+def _title(model_id: str, model: DslModel, name: str) -> str:
+    return ("Not used - " if name in model.unused else "") + VARIABLES[model_id][name][1]
+
+
 def vardef_lines(model_id: str, model: DslModel) -> list[str]:
     """The DSL lines that give every variable of the model its unit and name."""
     lines = []
-    for name in (*model.params, *DSL_INPUTS, *DSL_OUTPUTS, *model.states, *model.internals):
-        unit, title, _more = VARIABLES[model_id][name]
-        lines += [f"vardef({name}) = '{unit}';", f"&'{title}'"]  # a line has room for 80 characters
+    for name in (*model.params, *model.unused, *DSL_INPUTS, *DSL_OUTPUTS, *model.states, *model.internals):
+        lines += [f"vardef({name}) = '{VARIABLES[model_id][name][0]}';", f"&'{_title(model_id, model, name)}'"]  # a line has room for 80 characters
     return lines
 
 
@@ -270,11 +321,13 @@ def description_page(model_id: str, model: DslModel) -> list[str]:
             "written. A value you type in PowerFactory is used as you type it. Notes on what PSS/E does describe "
             "PSS/E, not PowerFactory.", 100) + [""]
     for heading, names in (("PARAMETERS", model.params), ("INPUTS", DSL_INPUTS), ("OUTPUTS", DSL_OUTPUTS),
-                           ("STATE VARIABLES", model.states), ("INTERNAL VARIABLES", model.internals)):
-        lines.append(heading)
+                           ("STATE VARIABLES", model.states), ("INTERNAL VARIABLES", model.internals),
+                           ("PARAMETERS WITHOUT EFFECT (PSS/E stores them, the model does not use them)", model.unused)):
+        if names:
+            lines.append(heading)
         for name in names:
-            unit, title, more = VARIABLES[model_id][name]
-            lines.append(f"{name} [{unit}]: {title}")
+            unit, _name, more = VARIABLES[model_id][name]
+            lines.append(f"{name} [{unit}]: {_title(model_id, model, name)}")
             lines += textwrap.wrap(more, 100, initial_indent="    ", subsequent_indent="    ")
         lines.append("")
     return lines

@@ -160,6 +160,22 @@ all types, the frame and the DSL models.
 
 Placing it adds the loads you exported, at their exported MW and Mvar.
 
+### The block diagrams
+
+Each DSL model is a block diagram: voltage and frequency measurement, trips,
+reconnect and ramp at the top, the active and reactive power paths below. The
+composite model frame has a diagram too.
+
+To open one, right-click the DSL model `PERC` (inside the load's composite
+model) or its type in **Library > Dynamic Models** and choose
+**Diagrams > Show Diagram**. Every block shows its name and first parameters;
+double-click it, then its type, to see its equations. Opened from the DSL model,
+the diagram also shows the signals' values once a simulation is initialised.
+
+The diagram is the model: PowerFactory builds the equations from it. Lines with
+a number, such as `u(1)` and `u(2)`, are branches of the same signal.
+**Initial values** holds what the load flow sets at the start.
+
 ### What each variable means
 
 Every parameter, input, output, state and internal variable of the DSL models
@@ -167,6 +183,10 @@ has a unit and a short name, which PowerFactory shows in the model's dialog and
 in variable lists and plots. The **Description** page of each DSL model
 (`PERC1`, `PERC2 DLL`, `PERC1 standard`, `PERC2 standard`) lists them all with
 a longer explanation.
+
+All values of the PSS/E record are exported. Those the model stores but does not
+use (channels B to D and frequency stages 2 to 4 of the DLL models, for example)
+are named **Not used**: changing them has no effect.
 
 ### What to know
 
@@ -182,8 +202,12 @@ a longer explanation.
   5 MW, with an active-to-reactive ratio below 1.61, or on a bus at or below
   0.97 pu at the start.
 - The reactive power, washouts and lead-lags of the standard models follow
-  Siemens' data sheet; the live chart does not show them. The washouts and
-  lead-lags of the two DLL models are not exported.
+  Siemens' data sheet; the live chart does not show them.
+- The washouts and lead-lags of the two DLL models are off by default and have
+  no field in the app, except `TAQ` and `TBQ` of PERC2 DLL. They come from an
+  imported `.dyr`, or can be set in PowerFactory. Their washouts follow the published
+  [PERC1 equations](https://arxiv.org/abs/2611.21144); the DLLs' own have not
+  been measured.
 - The cooling motors approximate PSS/E's CLOD. The motor inertias are CLOD's
   (1.0 s large, 0.6 s small), but the motor circuit is IEEE typical data,
   because CLOD's own is only in the PSS/E manual. Transformer exciting current

@@ -5,6 +5,17 @@ section of each release is its release note for the production edition;
 **Developer** lists changes that only affect the development edition and the
 build.
 
+## Unreleased
+
+### User-facing
+
+- **The `.pfd` holds every model parameter.** All 173 PERC1 DLL and 181 PERC2 DLL values are now in PowerFactory, and
+  PERC2 standard's `TVLC3` and `TVHC3`. Values the model does not use say **Not used** in their name.
+- **Washouts and lead-lags of the DLL models work in PowerFactory** (`KWASHA`, `TWASHA`, `KWASHQ`, `TWASHQ`, `TA`, `TB`,
+  and `TAQ`, `TBQ` in PERC2 DLL). They stay off by default.
+- **The DSL models are block diagrams.** All four models and their composite frame open as a diagram in PowerFactory
+  (**Diagrams > Show Diagram**) instead of only as a list of equations. Their results are unchanged.
+
 ## 1.3.0 - 2026-12-29
 
 ### User-facing
