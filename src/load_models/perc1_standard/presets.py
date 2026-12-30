@@ -10,10 +10,10 @@ and `preset_gaps` says what that leaves out so callers can show it.
 
 from __future__ import annotations
 
+from ..base import nominal_hz
 from ..common import preset_bundle
 from .cons import DEFAULT_CONS
 
-HZ_NOMINAL = 60.0
 # Vtf must be strictly above Vrecon, and a recovering filtered voltage approaches its final value from below: with
 # Vrecon = 1.0 and a post-fault voltage of 1.0 pu the ramp never starts (measured in PSS/E 36.7.1).
 RECONNECT_VOLTAGE_CEILING = 0.95
@@ -59,8 +59,8 @@ def cons_for_preset(preset, block_name: str) -> dict:
         "Tf": float(bundle["TFRQ"]),
         # The DLL's droop is dP/P0 = DROOPA * df_pu; this model's is dP/MVA = Kdroop * df_pu with MVA = P0/Ldfact.
         "Kdroop": float(bundle["DROOPA"]) * ldfact,
-        "dbfl": -float(bundle["DBA"]) / HZ_NOMINAL,
-        "dbfh": float(bundle["DBA"]) / HZ_NOMINAL,
+        "dbfl": -float(bundle["DBA"]) / nominal_hz(),
+        "dbfh": float(bundle["DBA"]) / nominal_hz(),
     })
     if point.min_duration_s is None:
         cons["fcease"] = 0.0  # a continuous-operation point never ceases

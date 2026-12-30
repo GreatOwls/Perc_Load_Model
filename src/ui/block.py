@@ -14,6 +14,7 @@ verdict strip and the live preview. It builds the widgets; the pages place them.
 from __future__ import annotations
 
 import os
+from dataclasses import replace
 from html import escape as html_escape
 
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
@@ -36,6 +37,7 @@ from PySide6.QtWidgets import (
 from app import tokens as t
 from editor.block_state import Baseline, EditTracker
 from editor.dyr_import import ImportedRecord, import_record, list_records
+from editor.dyr_import import at_system_frequency as record_at_system_frequency
 from editor.model_ui import (
     DLL_MODEL_ID,
     INTEGER_FIELD_RANGES,
@@ -54,10 +56,16 @@ from load_models.base import (
     FAULT_DURATION,
     FREQUENCY_EVENT_DURATION,
     FREQUENCY_EVENT_HZ,
-    NOMINAL_FREQUENCY_HZ,
+    HZ_CONS,
     V_FAULT,
+    nominal_hz,
+    scale_hz,
 )
-from presets.ridethrough import RIDE_THROUGH_PRESETS, presets_by_category
+from presets.ridethrough import (
+    RIDE_THROUGH_PRESETS,
+    at_system_frequency,
+    presets_by_category,
+)
 from preview.model import Event, PreviewResult, build_preview
 from ui.components import (
     ParameterRowWidget,
@@ -83,6 +91,16 @@ _EVENT_OPTIONS = [("voltage", "Voltage event"), ("frequency", "Frequency event")
 def preset_badge(preset) -> tuple[str, str]:
     """(text, badge kind): "Internal" for the app's generic tiers, "Published standard" otherwise."""
     return ("Internal", "internal") if preset.category == "Generic" else ("Published standard", "published")
+
+
+# The default event, in what the sliders set: cycles, and tenths of a Hz off nominal.
+DEFAULT_FAULT_CYCLES = round(FAULT_DURATION * 60.0)
+DEFAULT_FREQUENCY_OFFSET = round((FREQUENCY_EVENT_HZ - 60.0) * 10)
+
+
+def hz_values(cons: dict) -> str:
+    """The frequency settings in `cons` as text; an unused deadband of 0 is left out."""
+    return ", ".join(f"{name} {float(cons[name]):g} Hz" for name in HZ_CONS if float(cons.get(name, 0)) != 0)
 
 
 class BlockController(QObject):
@@ -118,11 +136,11 @@ class BlockController(QObject):
         self._timer.timeout.connect(self.refresh_preview)
 
         self.state.setdefault(f"{key}_model_id", DLL_MODEL_ID)
-        self.state.setdefault(f"{key}_fault_cycles", round(FAULT_DURATION * 60.0))
+        self.state.setdefault(f"{key}_fault_cycles", DEFAULT_FAULT_CYCLES)
         self.state.setdefault(f"{key}_fault_depth_pct", round((1.0 - V_FAULT) * 100.0))
         self.state.setdefault(f"{key}_event_kind", "voltage")
         self.state.setdefault(f"{key}_freq_duration_s", round(FREQUENCY_EVENT_DURATION))
-        self.state.setdefault(f"{key}_freq_offset_tenths", round((FREQUENCY_EVENT_HZ - NOMINAL_FREQUENCY_HZ) * 10))
+        self.state.setdefault(f"{key}_freq_offset_tenths", DEFAULT_FREQUENCY_OFFSET)
 
         self.model_bar = self._build_model_bar(model_bar_title, version_caption)
         self.parameters_panel = self._build_parameters_panel()
@@ -481,7 +499,7 @@ class BlockController(QObject):
 
     def configure_sliders(self) -> None:
         """Voltage: duration 1-600 cycles, depth as a signed % of nominal. Frequency: 1-600 s, tenths of a Hz off
-        nominal (56.0-64.0 Hz). Each kind keeps its own settings."""
+        nominal (56.0-64.0 Hz, or 46.0-54.0 Hz at 50 Hz). Each kind keeps its own settings."""
         frequency = self.event_kind() == "frequency"
         for slider, (lo, hi), key in (
             (self.fault_slider, (1, 600), "freq_duration_s" if frequency else "fault_cycles"),
@@ -500,10 +518,10 @@ class BlockController(QObject):
         if self.event_kind() == "frequency":
             self.fault_value_label.setText(f"{self.state[f'{self.key}_freq_duration_s']} s")
             f = self.fault_frequency_hz()
-            self.depth_value_label.setText(f"{f:.1f} Hz ({f - NOMINAL_FREQUENCY_HZ:+.1f} Hz)")
+            self.depth_value_label.setText(f"{f:.1f} Hz ({f - nominal_hz():+.1f} Hz)")
             return
         cycles = self.state[f"{self.key}_fault_cycles"]
-        self.fault_value_label.setText(f"{cycles} cycles · {cycles / 60.0:.3f} s")
+        self.fault_value_label.setText(f"{cycles} cycles · {cycles / nominal_hz():.3f} s")
         pct = self.state[f"{self.key}_fault_depth_pct"]
         word = "sag" if pct >= 0 else "swell"
         self.depth_value_label.setText(f"{abs(pct)} % {word} → {self.fault_voltage_pu():.2f} pu")
@@ -523,14 +541,13 @@ class BlockController(QObject):
     def fault_duration_s(self) -> float:
         if self.event_kind() == "frequency":
             return float(self.state.get(f"{self.key}_freq_duration_s", FREQUENCY_EVENT_DURATION))
-        return self.state.get(f"{self.key}_fault_cycles", round(FAULT_DURATION * 60.0)) / 60.0
+        return self.state.get(f"{self.key}_fault_cycles", DEFAULT_FAULT_CYCLES) / nominal_hz()
 
     def fault_voltage_pu(self) -> float:
         return 1.0 - self.state.get(f"{self.key}_fault_depth_pct", round((1.0 - V_FAULT) * 100.0)) / 100.0
 
     def fault_frequency_hz(self) -> float:
-        default = round((FREQUENCY_EVENT_HZ - NOMINAL_FREQUENCY_HZ) * 10)
-        return NOMINAL_FREQUENCY_HZ + self.state.get(f"{self.key}_freq_offset_tenths", default) / 10.0
+        return nominal_hz() + self.state.get(f"{self.key}_freq_offset_tenths", DEFAULT_FREQUENCY_OFFSET) / 10.0
 
     def current_event(self) -> Event:
         return Event(self.event_kind(), self.fault_duration_s(), self.fault_voltage_pu(), self.fault_frequency_hz())
@@ -613,7 +630,7 @@ class BlockController(QObject):
 
     def apply_preset(self, preset_id: str) -> None:
         """Fill the block from a preset: a fresh baseline, no import, every row closed."""
-        preset = RIDE_THROUGH_PRESETS[preset_id]
+        preset = at_system_frequency(RIDE_THROUGH_PRESETS[preset_id])
         self.active_preset = preset
         self.imported = None
         self.import_source = ""
@@ -672,7 +689,55 @@ class BlockController(QObject):
         except (OSError, ValueError) as exc:
             self.window._show_import_error(str(exc))
             return
-        self.apply_imported(imported, source=os.path.basename(path))
+        source = os.path.basename(path)
+        if nominal_hz() == 50:  # the file may be for a 60 Hz or a 50 Hz system: only the user knows
+            factor = 1.0
+            if own := hz_values(imported.cons):
+                answer = self.window._ask_scale(f"{source} has these frequency settings: {own}.", 50)
+                if answer is None:
+                    return
+                factor = 50.0 / 60.0 if answer else 1.0
+            imported = record_at_system_frequency(imported, factor)
+        self.apply_imported(imported, source=source)
+
+    # --- the 60 Hz | 50 Hz switch -------------------------------------------------------------------------
+
+    def own_hz_values(self) -> str:
+        """The frequency settings that came from the user, typed or from a file, as text. A preset's are not."""
+        if self.is_user_defined:
+            return ""
+        values = self.collect_params()
+        edited = self.tracker.edited_cons()
+        return hz_values(values if self.imported is not None else {n: v for n, v in values.items() if n in edited})
+
+    def on_system_frequency_changed(self, factor: float, scale_own: bool) -> None:
+        """The app's system frequency changed by `factor`. The preset's frequencies follow it, the user's own (see
+        `own_hz_values`) only with `scale_own`. Edits stay edits."""
+        own = factor if scale_own else 1.0
+        values, edited = scale_hz(self._field_values(), own), self.tracker.edited_cons()
+        if self.active_preset is not None:
+            self.active_preset = at_system_frequency(RIDE_THROUGH_PRESETS[self.active_preset.id])
+            start = self.spec.preset_params(self.active_preset, self.key)
+        elif self.imported is not None:
+            self.imported = record_at_system_frequency(self.imported, own)
+            start = self.imported.cons
+        else:
+            start = {}
+        for name, widget in self.fields.items():
+            if name in HZ_CONS:
+                widget.blockSignals(True)
+                widget.setRange(*self.spec.field_range(name))
+                widget.blockSignals(False)
+        if start:
+            self._set_field_values({name: start[name] for name in self.fields}, widen=True)
+            baseline = replace(self.tracker.baseline, values=self._field_values())
+            values = {n: baseline.values[n] if n == "FREQ50" or (n in HZ_CONS and n not in edited) else v
+                      for n, v in values.items()}
+            self._set_field_values(values, widen=True)
+            self._rebase(baseline)
+        self._update_readouts()
+        self.refresh_notes()
+        self.schedule_refresh()
 
     def reset(self) -> None:
         """Back to the baseline: the preset's values, or the imported file's (the block stays imported)."""

@@ -18,6 +18,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
+from ..base import nominal_hz
 from ..common import flag_on
 
 ICON_NAMES = ("VLMflag", "VHMflag", "VLLflag", "VLHflag", "FLflag", "FHflag")
@@ -212,7 +213,6 @@ PERC1_STANDARD_ANALOGS = {"VLcease": "Vcease", "VLrecon": "Vrecon", "Tcease": "T
                           "Trecon": "Trecon", "Tramp": "Tramp / Ldfact", "fcease": "fcease", "frecon": "frecon"}
 
 DEFAULT_TIME_STEP_S = 1.0 / 240.0
-NOMINAL_HZ = 60.0
 POST_FAULT_PEAK_WARN_PU = 1.10
 
 
@@ -256,8 +256,7 @@ class ConIssue:
     message: str
 
 
-def validate_cons(cons, time_step_s: float = DEFAULT_TIME_STEP_S, initial_voltage_pu: float = 1.0,
-                  nominal_hz: float = NOMINAL_HZ) -> list[ConIssue]:
+def validate_cons(cons, time_step_s: float = DEFAULT_TIME_STEP_S, initial_voltage_pu: float = 1.0) -> list[ConIssue]:
     """Everything PSS/E 36.7.1 would reject, silently change, or turn into a hazard. An empty list means the values
     mean in PSS/E exactly what they say."""
     missing = [n for n in CON_NAMES if n not in cons]
@@ -353,9 +352,9 @@ def validate_cons(cons, time_step_s: float = DEFAULT_TIME_STEP_S, initial_voltag
                 elif c[f"VHC{i}"] < vhrecon_used:
                     warn(f"VHC{i}", f"below the reconnect window's high edge ({vhrecon_used:g} pu): a swell between them "
                                     "ceases the load, reconnects it inside the swell and ceases it again (cycling)")
-        if on["FLflag"] and c["FLC1"] >= nominal_hz:
+        if on["FLflag"] and c["FLC1"] >= nominal_hz():
             err("FLC1", "at or above nominal frequency: the load ceases for good after TFLC1 with no disturbance")
-        if on["FHflag"] and c["FHC1"] <= nominal_hz:
+        if on["FHflag"] and c["FHC1"] <= nominal_hz():
             err("FHC1", "at or below nominal frequency: the load ceases for good after TFHC1 with no disturbance")
     if c["Kvp"] != 0 and c["Tvp"] <= 0:
         warn("Tvp", "Kvp is on but Tvp <= 0")

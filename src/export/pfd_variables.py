@@ -9,6 +9,7 @@ from __future__ import annotations
 import textwrap
 
 from export.pfd_models import DSL_INPUTS, DSL_OUTPUTS, DslModel
+from load_models.base import nominal_hz
 from load_models.perc1_standard.cons import CON_SPECS as PERC1_STANDARD_SPECS
 from load_models.perc2_standard.cons import CON_SPECS as PERC2_STANDARD_SPECS
 
@@ -317,8 +318,13 @@ VARIABLES: dict[str, Variables] = {
 }
 
 
+def variable(model_id: str, name: str) -> tuple[str, ...]:
+    """(unit, name, more) of a variable, for the app's system frequency."""
+    return tuple(text.replace("60 Hz", f"{nominal_hz():g} Hz") for text in VARIABLES[model_id][name])
+
+
 def _title(model_id: str, model: DslModel, name: str) -> str:
-    return ("Not used - " if name in model.unused else "") + VARIABLES[model_id][name][1]
+    return ("Not used - " if name in model.unused else "") + variable(model_id, name)[1]
 
 
 def vardef_lines(model_id: str, model: DslModel) -> list[str]:
@@ -343,7 +349,7 @@ def description_page(model_id: str, model: DslModel) -> list[str]:
         if names:
             lines.append(heading)
         for name in names:
-            unit, _name, more = VARIABLES[model_id][name]
+            unit, _name, more = variable(model_id, name)
             lines.append(f"{name} [{unit}]: {_title(model_id, model, name)}")
             lines += textwrap.wrap(more, 100, initial_indent="    ", subsequent_indent="    ")
         lines.append("")

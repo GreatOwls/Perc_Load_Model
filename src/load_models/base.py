@@ -20,9 +20,32 @@ V_FAULT = 0.30
 
 # The default frequency event: FREQUENCY_EVENT_HZ held for
 # FREQUENCY_EVENT_DURATION seconds, starting at FAULT_START.
-NOMINAL_FREQUENCY_HZ = 60.0
 FREQUENCY_EVENT_DURATION = 60.0
 FREQUENCY_EVENT_HZ = 58.5
+
+# The system frequency of the editor, preview, report and exports. The app's 60 Hz | 50 Hz switch sets it; the CLI and
+# Black-Box Validation always work at 60 Hz.
+_nominal_hz = 60.0
+
+# The parameters in Hz that the models use. The DLL models' stages 2-4 are not used and keep the vendor's 99 Hz.
+HZ_CONS = ("FUFTP1", "FUFRN1", "FOFTP1", "FOFRN1", "DBA", "FLC1", "FHC1")
+
+
+def nominal_hz() -> float:
+    return _nominal_hz
+
+
+def set_nominal_hz(hz: float) -> None:
+    global _nominal_hz
+    if hz not in (50, 60):
+        raise ValueError(f"the system frequency must be 50 or 60 Hz, not {hz}")
+    _nominal_hz = float(hz)
+
+
+def scale_hz(cons: Mapping, factor: float) -> dict:
+    """`cons` with every frequency parameter multiplied by `factor`, to the 4 decimals the editor shows."""
+    return {name: round(float(v) * factor, 4) if name in HZ_CONS else v for name, v in cons.items()}
+
 
 @dataclass(frozen=True)
 class RecordScope:

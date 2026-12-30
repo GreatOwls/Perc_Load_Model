@@ -9,6 +9,11 @@ build.
 
 ### User-facing
 
+- **50 Hz systems.** A **60 Hz | 50 Hz** switch at the top right of the window sets the system frequency of Screening and
+  Post-Commissioning, and is remembered. Preset and default frequency settings keep their percentage of nominal (58 Hz
+  becomes 48.33 Hz); the app asks before scaling values you typed or imported. The live chart, the report and the `.pfd`
+  use 50 Hz, and one cycle is 20 ms. At 50 Hz no `.dyr` is written for the two DLL models, whose DLLs always measure
+  against 60 Hz, and PERC2 standard's comes with a warning that it is untested. See **50 Hz systems** in Getting started.
 - **The `.pfd` holds every model parameter.** All 173 PERC1 DLL and 181 PERC2 DLL values are now in PowerFactory, and
   PERC2 standard's `TVLC3` and `TVHC3`. Values the model does not use say **Not used** in their name.
 - **Washouts and lead-lags of the DLL models work in PowerFactory** (`KWASHA`, `TWASHA`, `KWASHQ`, `TWASHQ`, `TA`, `TB`,

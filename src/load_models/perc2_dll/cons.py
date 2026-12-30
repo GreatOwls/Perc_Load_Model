@@ -15,6 +15,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
+from ..base import nominal_hz
 from ..common import flag_on
 from ..perc1_dll.cons import (
     PERC1_CON_ORDER,
@@ -140,7 +141,7 @@ def validate_cons(cons, time_step_s: float = DEFAULT_TIME_STEP_S, initial_voltag
     for n in ICON_NAMES:
         if c[n] not in (0.0, 1.0):
             warn(n, f"{c[n]:g} is not 0 or 1")
-    if c["FREQ50"] != 0.0:
+    if c["FREQ50"] != 0.0 and nominal_hz() == 60:
         warn("FREQ50", "the DLL ignores ICON(M): both builds measure frequency as 60 Hz x (1 + deviation), so in a "
                        "50 Hz case every frequency setting is compared with 60 Hz (measured in PSS/E)")
     lfm = effective_lfm(c)
@@ -207,10 +208,10 @@ def validate_cons(cons, time_step_s: float = DEFAULT_TIME_STEP_S, initial_voltag
         if low_ov is not None and c["VRUPA"] > low_ov:
             warn("VRUPA", f"above an overvoltage stage ({low_ov:g} pu): a swell between them trips, reconnects inside "
                           "the swell and trips again (cycling)")
-        nominal_hz = 50.0 if c["FREQ50"] == 1 else 60.0
-        if c["FUFTP1"] >= nominal_hz:
+        nominal = 50.0 if c["FREQ50"] == 1 else nominal_hz()
+        if c["FUFTP1"] >= nominal:
             err("FUFTP1", "at or above nominal frequency: the block trips with no disturbance")
-        if c["FOFTP1"] <= nominal_hz:
+        if c["FOFTP1"] <= nominal:
             err("FOFTP1", "at or below nominal frequency: the block trips with no disturbance")
 
     if flag_on(c, "MCFLAG") and fcease > 0:

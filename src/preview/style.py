@@ -11,8 +11,8 @@ from app.config import (
 from load_models.base import (
     FAULT_DURATION,
     FREQUENCY_EVENT_HZ,
-    NOMINAL_FREQUENCY_HZ,
     V_FAULT,
+    nominal_hz,
 )
 
 # Plot palette. Voltage and power are given distinct hues (not two shades of the
@@ -71,16 +71,16 @@ def panel1_title_text(block_label, fault_duration_s=FAULT_DURATION, fault_voltag
     reliably re-measure text in the figure's top margin on a live update, so
     text kept there intermittently overlapped the panels."""
     if event_kind == "frequency":
-        if fault_frequency_hz < NOMINAL_FREQUENCY_HZ:
+        if fault_frequency_hz < nominal_hz():
             kind = "under-frequency"
-        elif fault_frequency_hz > NOMINAL_FREQUENCY_HZ:
+        elif fault_frequency_hz > nominal_hz():
             kind = "over-frequency"
         else:
             kind = "nominal-frequency"
         return (f"{block_label}: {kind} event, {fault_frequency_hz:.2f} Hz held "
                 f"{format_seconds(fault_duration_s)}")
     event_word = "swell" if fault_voltage_pu > 1.0 else "sag"
-    return (f"{block_label}: {fault_duration_s * 60.0:.1f}-cycle {event_word} "
+    return (f"{block_label}: {fault_duration_s * nominal_hz():.1f}-cycle {event_word} "
             f"to {fault_voltage_pu:.2f} pu")
 
 

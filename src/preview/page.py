@@ -27,7 +27,7 @@ from plotly.subplots import make_subplots
 from app import tokens as t
 from app.resources import resource_path
 from editor.model_ui import PERC2_DLL_MODEL_ID, PERC2_MODEL_ID, uses_standard_names
-from load_models.base import NOMINAL_FREQUENCY_HZ
+from load_models.base import nominal_hz
 from load_models.perc1_dll.cons import (
     OVERFREQUENCY_TRIP_CONS,
     PERC1_FIXED_DEFAULTS,
@@ -105,8 +105,8 @@ def disturbance_figure(result: PreviewResult) -> go.Figure:
         points = sim["f_points"]
         low, high = frequency_band(result)
         levels = [f for _, f in points] + [low, high]
-        lo = min(levels + [NOMINAL_FREQUENCY_HZ - 2.0]) - 0.5
-        hi = max(levels + [NOMINAL_FREQUENCY_HZ + 2.0]) + 0.5
+        lo = min(levels + [nominal_hz() - 2.0]) - 0.5
+        hi = max(levels + [nominal_hz() + 2.0]) + 0.5
         if high > low:
             fig.add_hrect(y0=low, y1=high, fillcolor=t.DEADBAND, line_width=0, layer="below")
             for edge in (low, high):
@@ -242,7 +242,7 @@ def frequency_band(result: PreviewResult) -> tuple[float, float]:
     p = result.params
     if _dll(result):
         return p[UNDERFREQUENCY_TRIP_CONS[0]], p[OVERFREQUENCY_TRIP_CONS[0]]
-    return NOMINAL_FREQUENCY_HZ * (1 + p["dbfl"]), NOMINAL_FREQUENCY_HZ * (1 + p["dbfh"])
+    return nominal_hz() * (1 + p["dbfl"]), nominal_hz() * (1 + p["dbfh"])
 
 
 def _swatch(color: str, dash: bool = False, bar: bool = False) -> str:
@@ -408,8 +408,8 @@ def _frequency_standard(fig: go.Figure, result: PreviewResult, preset) -> None:
     durations = [b.min_duration_s for b in (*table.underfrequency, *table.overfrequency)] + [result.event.duration_s]
     xmax = max(450.0, max(durations) * 1.25)
     levels = [b.limit_hz for b in (*table.underfrequency, *table.overfrequency)] + [low, high, result.event.frequency_hz]
-    y_lo = min([NOMINAL_FREQUENCY_HZ - 3.0] + [f - 0.8 for f in levels])
-    y_hi = max([NOMINAL_FREQUENCY_HZ + 3.0] + [f + 0.8 for f in levels])
+    y_lo = min([nominal_hz() - 3.0] + [f - 0.8 for f in levels])
+    y_hi = max([nominal_hz() + 3.0] + [f + 0.8 for f in levels])
     floor = segments_to_points(table.segments("under", xmax))
     ceiling = segments_to_points(table.segments("over", xmax))
     fig.add_shape(type="rect", x0=0, x1=xmax, y0=y_lo, y1=y_hi, fillcolor=t.TRIP_TINT, line_width=0, layer="below")

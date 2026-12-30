@@ -39,8 +39,37 @@ The tabs along the top of the window:
 | **Post-Commissioning** | A full facility, with separate blocks for IT/UPS and cooling VFD load and every parameter editable. |
 | **Documentation** | This library. **Preset docs** beside any preset opens that preset's page here. |
 
-The pill at the top right shows the app version. The footer carries the
+The **60 Hz | 50 Hz** switch at the top right sets the
+[system frequency](#50-hz-systems). The pill beside it shows the app version. The footer carries the
 engineering-tool notice.
+
+## 50 Hz systems
+
+Click **50 Hz** at the top right to work on a 50 Hz system. It applies to
+Screening and Post-Commissioning together, and the app opens the same way next
+time. Black-Box Validation always runs at 60 Hz.
+
+- **Frequency settings keep their percentage of nominal.** Presets and defaults
+  are scaled by 50/60: 58 Hz becomes 48.33 Hz and 62 Hz becomes 51.67 Hz. The
+  frequency tables of the PJM and NERC PRC-029-1 presets are scaled the same way.
+  These are not published 50 Hz values.
+- **Your own values are your choice.** If you typed or imported frequency
+  settings, the app asks whether to scale them or keep them. It asks again each
+  time you import a `.dyr` at 50 Hz.
+- **One cycle is 20 ms**, so a 5-cycle voltage event lasts 0.100 s. The frequency
+  slider keeps its offset: 1.5 Hz below nominal is 48.5 Hz.
+- The live chart, the report and the PowerFactory export use a 50 Hz base.
+
+What **Save .dyr…** does at 50 Hz depends on the model:
+
+| Model | Save .dyr at 50 Hz |
+|---|---|
+| PERC1 DLL, PERC2 DLL v2.3 | Not possible. The DLL always measures frequency against 60 Hz, so the settings would trip at the wrong frequency. One such block stops the whole Post-Commissioning file. |
+| PERC2 standard | Written with the real 50 Hz-system values (such as `FLC1` 48.33) and a warning: this is not tested in a 50 Hz PSS/E case. |
+| PERC1 standard | Written as usual. It has no settings in Hz. |
+| User-defined | Your record is written as it is, with a warning that the app did not check or convert it. |
+
+`FREQ50`, the PERC2 DLL's 50 Hz flag, follows the switch. The model does not use it.
 
 ## Screening
 
@@ -164,8 +193,8 @@ all types, the frame and the DSL models.
 2. Open your grid's diagram with freeze mode off, choose **General templates**
    in the drawing tools, select the template and click in the diagram to place it.
 3. Connect the bus to your network and set its rated voltage (138 kV) to yours.
-   If there are cooling motors, set the rated voltage and frequency (60 Hz) of
-   their types too.
+   If there are cooling motors, set the rated voltage of their types too. Their
+   rated frequency is the system frequency you chose in the app.
 
 Placing it adds the loads you exported, at their exported MW and Mvar.
 
@@ -237,8 +266,9 @@ are named **Not used**: changing them has no effect.
   (1.0 s large, 0.6 s small), but the motor circuit is IEEE typical data,
   because CLOD's own is only in the PSS/E manual. Transformer exciting current
   counts as part of the remainder, and lighting does not go out in a deep sag.
-- PERC frequency settings are on a 60 Hz base. In a 50 Hz network they act at the
-  same per-unit frequency: 58 Hz acts at 48.33 Hz.
+- PERC frequency settings are on the base you chose in the app, 60 Hz or 50 Hz. Export
+  with the frequency of your network: in a 50 Hz network, a file exported at 60 Hz
+  acts at the same per-unit frequency (58 Hz acts at 48.33 Hz).
 - Post-Commissioning has no Mvar field, so Mvar comes from a 0.99 power
   factor.
 - With a simulation step longer than the filters (`TVM`, `TFRQ`, `TRA`, or `Tv`,
@@ -253,7 +283,7 @@ updates as you change anything.
 - Choose **Voltage event** or **Frequency event**.
 - The sliders set the event: **duration** (in cycles for a voltage event,
   seconds for a frequency event) and **depth** (a positive depth is a sag, a
-  negative depth a swell; for frequency, the offset from 60 Hz).
+  negative depth a swell; for frequency, the offset from nominal).
 - The verdict strip above the charts says **TRIPS** or **RIDES THROUGH**,
   when the block trips and reconnects, and the load tripped, the load
   reconnected and the ramp time.

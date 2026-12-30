@@ -19,9 +19,10 @@ from concurrent.futures import Future, ProcessPoolExecutor, ThreadPoolExecutor
 from app.build_info import __version__
 from export.dyr import block_model_id, get_clod_params, get_it_params, get_vfd_params
 from export.pfd_diagram import LABEL, PAGES, RIGHT, ROUND, Block, layout, split
-from export.pfd_models import DSL_INPUTS, DSL_MODELS, DSL_OUTPUTS
+from export.pfd_models import DSL_INPUTS, DSL_MODELS, DSL_OUTPUTS, dsl_model
 from export.pfd_symbols import HEADING, drawing
 from export.pfd_variables import description_page, vardef_lines
+from load_models.base import nominal_hz, set_nominal_hz
 from load_models.clod.cons import check_clod_shares
 
 # shortcut: one PowerFactory version in its default folder, the only one tested; add a chooser when another is needed
@@ -46,7 +47,7 @@ their composite models, any cooling motors, and in its Library folder every type
 the DSL models.
 
 To use it, place it in a grid and connect its bus to your network. Set the bus's rated voltage
-({kv:g} kV) to yours, and that of the motor types if there are any. The motor types are for 60 Hz.
+({kv:g} kV) to yours, and that of the motor types if there are any. The motor types are for {hz:g} Hz.
 
 Each DSL model lists all its parameters and variables on its Description page.
 """
@@ -99,7 +100,7 @@ def pfd_blocks(session_state):
 def start_pfd_export(path, project_name, blocks) -> Future:
     """Write the .pfd in the background. The future's exception says what went wrong."""
     thread = ThreadPoolExecutor(1)
-    future = thread.submit(_run_worker, str(path), project_name, blocks)
+    future = thread.submit(_run_worker, nominal_hz(), str(path), project_name, blocks)
     thread.shutdown(wait=False)
     return future
 
@@ -111,7 +112,8 @@ def _run_worker(*args):
         pool.submit(_export, *args).result()
 
 
-def _export(path, project_name, blocks):
+def _export(hz, path, project_name, blocks):
+    set_nominal_hz(hz)  # this process starts at 60 Hz
     if not os.path.isdir(POWERFACTORY_PYTHON):
         raise RuntimeError(f"PowerFactory 2025 SP4 was not found ({POWERFACTORY_PYTHON}).")
     sys.path.append(POWERFACTORY_PYTHON)
@@ -174,12 +176,12 @@ def _build_clod(app, grid, bus, block):
         if share <= 0:
             continue
         mva = block["mw"] * share / loading
-        motor_type = _create(types, "TypAsmo", f"{name} {title}", ugn=BUS_KV, frequ=60.0, nppol=2, i_mode=1, **circuit)
+        motor_type = _create(types, "TypAsmo", f"{name} {title}", ugn=BUS_KV, frequ=nominal_hz(), nppol=2, i_mode=1, **circuit)
         # PowerFactory works out the rated power factor, efficiency and speed from the circuit, and takes the size as
         # mechanical power. Its acceleration time is on that power and torque; H is on the motor MVA.
         per_mva = motor_type.cosn * motor_type.effic / 100.0
         motor_type.pgn = mva * 1000.0 * per_mva
-        motor_type.tag = 2.0 * inertia * (motor_type.anend / 1800.0) / per_mva
+        motor_type.tag = 2.0 * inertia * (motor_type.anend / (30.0 * nominal_hz())) / per_mva
         if abs(motor_type.sgn / 1000.0 / mva - 1.0) > 1e-3:
             raise RuntimeError(f"PowerFactory sized {name} {title} at {motor_type.sgn / 1000.0:g} MVA, not {mva:g} MVA.")
         # bustp PQ: PowerFactory adds the capacitor that makes the motor draw the Mvar asked for, as CLOD does.
@@ -205,7 +207,7 @@ def _build_template(app, grid):
         _delete(old)
     for attribute, value in {
         "shortDesc": "PERC load models from PERC Studio", "pathHelp": "", "docuRMSbal": 1, "docuRMSunbal": 0, "docuEMT": 0,
-        "desc": TEMPLATE_DESCRIPTION.format(version=__version__, kv=BUS_KV).splitlines(),
+        "desc": TEMPLATE_DESCRIPTION.format(version=__version__, kv=BUS_KV, hz=nominal_hz()).splitlines(),
         "typemetadata_version": [__version__], "typemetadata_changeLog": [],
     }.items():
         template.SetAttribute(attribute, value)
@@ -237,7 +239,7 @@ def _draw(app, grid, template):
 
 def _build_dsl_type(app, folder, model_id):
     """The DSL model type as a block diagram: a DSL macro per block, and the signals between them."""
-    model = DSL_MODELS[model_id]
+    model = dsl_model(model_id)
     general, blocks = split(model)
     in_blocks = {name for block in blocks for name in (*block.params, *block.outputs, *block.internals)}
     dsl_type = _create(
@@ -353,7 +355,7 @@ def _connect(app, owner, blocks, elements, plan, annotations=()):
 def build_project(app, project, blocks):
     """Fill the empty, active `project` with a source, a bus, the loads of every block and a template of them."""
     grid = project.GetContents("Grid.ElmNet", 1)[0]
-    grid.frnom = 60.0
+    grid.frnom = nominal_hz()
     models = app.GetProjectFolder("blk")
     load_type = _create(app.GetProjectFolder("equip"), "TypLod", "PERC controlled load",
                         # All dynamic, with no voltage dependence of its own (the default is 2) and as wide a voltage

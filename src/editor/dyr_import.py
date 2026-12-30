@@ -14,9 +14,10 @@ reports it in `warnings` instead.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from editor.model_ui import get_ui_spec
+from load_models.base import nominal_hz, scale_hz
 from load_models.perc1_dll.dyr import parse_perc1_records, strip_comments
 from load_models.perc1_standard.dyr import parse_perc1_standard_records
 from load_models.perc2_dll.dyr import N_CON as PERC2_DLL_N_CON
@@ -59,6 +60,7 @@ class ImportedRecord:
     cons: dict
     extras: dict = field(default_factory=dict)  # standard model: component, description, load_fraction
     warnings: tuple[str, ...] = ()
+    record_count: int = 1  # in the file
 
     @property
     def model_id(self) -> str:
@@ -120,28 +122,40 @@ def import_record(dyr_text: str, record: int | RecordRef | None = None) -> Impor
     if ref.model_id == "clod":
         raise ValueError("CLOD records cannot be inspected in this app (only PERC1 DLL, PERC2 DLL v2.3, PERC1 "
                          "standard and PERC2 standard)")
-    return ImportedRecord(ref, cons, extras, tuple(_warnings(ref, cons, extras, len(records))))
+    return ImportedRecord(ref, cons, extras, tuple(_warnings(ref, cons, extras, len(records))), len(records))
+
+
+def at_system_frequency(imported: ImportedRecord, factor: float = 1.0) -> ImportedRecord:
+    """The record for the app's system frequency: its values in Hz times `factor`, and the 50 Hz flag set to match."""
+    cons = scale_hz(imported.cons, factor) if factor != 1.0 else dict(imported.cons)
+    if "FREQ50" in cons:
+        cons["FREQ50"] = int(nominal_hz() == 50)
+    warnings = _warnings(imported.ref, cons, imported.extras, imported.record_count)
+    return replace(imported, cons=cons, warnings=tuple(warnings))
 
 
 def _warnings(ref: RecordRef, cons: dict, extras: dict, record_count: int) -> list[str]:
     notes = []
     if record_count > 1:
         notes.append(f"The file holds {record_count} records; showing {ref.label}.")
-    ranges = get_ui_spec(ref.model_id).field_ranges
+    spec = get_ui_spec(ref.model_id)
     for name, value in cons.items():
-        if name in ranges and not ranges[name][0] <= value <= ranges[name][1]:
-            notes.append(f"{name} = {value:g} is outside the usual range {ranges[name][0]:g} to {ranges[name][1]:g}.")
+        if name not in spec.field_ranges:
+            continue
+        low, high = spec.field_range(name)
+        if not low <= value <= high:
+            notes.append(f"{name} = {value:g} is outside the usual range {low:g} to {high:g}.")
     if ref.placeholder:
         notes.append(f"The record's first field is the placeholder '{ref.placeholder}', not a {ref.scope} number.")
     if ref.model_id == "perc1_dll" and any(extras.get("icons", ())):
         notes.append(f"ICON(M)/ICON(M+1) = {extras['icons'][0]}/{extras['icons'][1]} in the file; the preview and "
-                     "any exported record use 0/0 (60 Hz, undervoltage cease/reconnect).")
+                     "any exported record use 0/0 (undervoltage cease/reconnect; the DLL ignores ICON(M)).")
     if ref.model_id == "perc2_dll":
         # Both flags are kept and exported as they are; say so, since every preset has them off.
         if round(float(cons.get("MCFLAG", 0))) == 1:
             notes.append("MCFLAG (ICON(M+1)) = 1 in the file: momentary cessation is on, and is kept in the preview "
                          "and on export.")
-        if round(float(cons.get("FREQ50", 0))) == 1:
+        if round(float(cons.get("FREQ50", 0))) == 1 and nominal_hz() == 60:
             notes.append("FREQ50 (ICON(M)) = 1 in the file: it is kept on export, but the DLL ignores it and compares "
                          "every frequency setting with 60 Hz.")
     if ref.model_id in ("perc1_standard", "perc2_standard"):

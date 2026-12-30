@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import os
+import textwrap
 from datetime import datetime
 
 from load_models import get_load_model
 from load_models.base import (
     get_record_scope,
+    nominal_hz,
     record_number,
 )
 from load_models.clod.cons import derive_clod_params
@@ -114,6 +116,45 @@ def block_dyr_record_text(session_state, block, number, load_id, params, scope):
         raise ValueError(f"Load ID {load_id}: {error}") from error
 
 
+def dyr_blocks(session_state) -> dict[str, str]:
+    """{name of a block the .dyr holds: its model id}, without the cooling motors."""
+    if session_state.get("report_kind") == "screening":
+        return {"This load": block_model_id(session_state, "it")}
+    blocks = {"The IT / UPS block": block_model_id(session_state, "it")}
+    if session_state["include_vfd_block"] and session_state["total_mw"] * session_state["pct_cooling_vfd"] > 0:
+        blocks["The cooling VFD block"] = block_model_id(session_state, "vfd")
+    return blocks
+
+
+def dyr_refusal(session_state) -> str | None:
+    """Why no .dyr can be written at 50 Hz: a block uses a DLL model. None if one can."""
+    from editor.model_ui import DLL_50_HZ_NOTE, FIFTY_HZ_NOTES, get_ui_spec
+
+    names = [f"{name} uses {get_ui_spec(model_id).choice_label}." for name, model_id in dyr_blocks(session_state).items()
+             if FIFTY_HZ_NOTES.get(model_id) == DLL_50_HZ_NOTE]
+    return " ".join([*names, DLL_50_HZ_NOTE]) if names and nominal_hz() == 50 else None
+
+
+def dyr_warnings(session_state) -> list[str]:
+    """What the user must know about a .dyr written at 50 Hz."""
+    if nominal_hz() != 50:
+        return []
+    from editor.model_ui import PERC2_50_HZ_NOTE
+
+    blocks = dyr_blocks(session_state)
+    own = [f"{name} is a user-defined model: its record was written as it is. PERC Studio did not check or convert it "
+           "for 50 Hz." for name, model_id in blocks.items() if model_id == USER_DEFINED_ID]
+    return ([PERC2_50_HZ_NOTE] if "perc2_standard" in blocks.values() else []) + own
+
+
+def fifty_hz_comments(session_state) -> list[str]:
+    """The .dyr's comment lines about 50 Hz; none at 60 Hz."""
+    if nominal_hz() != 50:
+        return []
+    return ["/ System frequency: 50 Hz", *(f"/ {line}" for text in dyr_warnings(session_state)
+                                           for line in textwrap.wrap(f"WARNING: {text}", 100))]
+
+
 def user_defined_block_html(session_state, block):
     """The report's paragraph for a user-defined block, in place of a parameter table and a response chart."""
     import html as _html
@@ -128,6 +169,8 @@ def user_defined_block_html(session_state, block):
 
 
 def build_dyr_text(session_state):
+    if refusal := dyr_refusal(session_state):
+        raise ValueError(refusal)
     total_mw = session_state["total_mw"]
     mw_it = total_mw * session_state["pct_it"] / 100.0
     mw_vfd = total_mw * session_state["pct_cooling_vfd"] / 100.0
@@ -144,6 +187,7 @@ def build_dyr_text(session_state):
     lines.append(f"/ IT/UPS block confidence: {session_state['it_data_confidence']}")
     if session_state["include_vfd_block"]:
         lines.append(f"/ Cooling VFD block confidence: {session_state['vfd_data_confidence']}")
+    lines += fifty_hz_comments(session_state)
     lines.append("/ VERIFY CONs order against your installed PSS/E Model Library before use.")
     if standard := _standard_blocks(session_state):
         names = " and ".join({"perc1_standard": "PERC1 standard (PERCxx1U)", "perc2_standard": "PERC2 standard (PERCxx2U)"}[m]

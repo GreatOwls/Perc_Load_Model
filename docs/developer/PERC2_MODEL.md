@@ -159,7 +159,7 @@ in PSS/E 36.7.1 (`app_preset_*`). `preset_gaps` lists the permanent frequency ce
 
 Returns `error` for values that make the record meaningless in PSS/E (Imax 0; Ipmax < Ipmin; a reconnect window that
 excludes the initial voltage, including `VHcease` below it with `VHMflag` off; an active threshold on the wrong side of
-nominal; `FLC1`/`FHC1` on the wrong side of 60 Hz) and `warning` for what PSS/E changes silently or what is a hazard
+nominal; `FLC1`/`FHC1` on the wrong side of nominal frequency) and `warning` for what PSS/E changes silently or what is a hazard
 (`Ldfact` outside (0, 1]; `min(Ipmax, Imax) < Ldfact`; flags other than 0/1; negative timers; `Tt < 2 x delt`; the
 `VLrecon`/`VHrecon` clamps; an active point 3; a long point above the reconnect window). `post_fault_peak_warning` is
 PERC1 standard's, with `Imax` as a cap.

@@ -13,6 +13,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from load_models import get_load_model
+from load_models.base import HZ_CONS, nominal_hz
 from load_models.common import flag_on
 from load_models.perc1_dll.cons import (
     PERC1_DISPLAY_FIELDS,
@@ -46,6 +47,17 @@ PERC2_MODEL_ID = "perc2_standard"
 PERC2_DLL_MODEL_ID = "perc2_dll"
 # The built-in PSS/E 36.7 models, which share the data sheets' CON names (fcease, frecon, nP, ...).
 STANDARD_STYLE_MODEL_IDS = (STANDARD_MODEL_ID, PERC2_MODEL_ID)
+
+# Shown in the editor and the report, and by Save .dyr, while the app works at 50 Hz.
+DLL_50_HZ_NOTE = ("At 50 Hz this model cannot be saved as a .dyr: its PSS/E DLL always measures frequency against 60 Hz, "
+                  "so its settings would trip at the wrong frequency. The preview, the report and the .pfd use 50 Hz.")
+PERC2_50_HZ_NOTE = ("PERC2 standard is not tested in a 50 Hz PSS/E case. FLC1 and FHC1 are written in real Hz: check in "
+                    "PSS/E that they act there.")
+FIFTY_HZ_NOTES = {DLL_MODEL_ID: DLL_50_HZ_NOTE, PERC2_DLL_MODEL_ID: DLL_50_HZ_NOTE, PERC2_MODEL_ID: PERC2_50_HZ_NOTE}
+
+
+def _fifty_hz_notes(model_id: str) -> list[tuple[str, str]]:
+    return [("warning", FIFTY_HZ_NOTES[model_id])] if nominal_hz() == 50 else []
 
 # Field kinds edited as integers, with their spin-box range: the DLL's ZIP selectors and PERC2's 0/1 flags.
 INTEGER_FIELD_RANGES = {"zip": (0, 2), "flag": (0, 1)}
@@ -124,7 +136,7 @@ PERC1_FIELD_GROUPS = [
             "edges and trips once outside for the delay (the vendor model has one frequency "
             "trip point per direction). Presets with a published frequency table (PJM LCL, "
             "NERC PRC-029-1) set it from that table; otherwise it is the vendor-typical "
-            "58.0-62.0 Hz with 100 s delays."
+            "58.0-62.0 Hz (48.33-51.67 Hz in a 50 Hz system) with 100 s delays."
         ),
     ),
     ("Trip / reconnect fractions", ["FCEASE", "FRECON"]),
@@ -292,6 +304,7 @@ PERC2_FIELD_GROUPS = [
 
 def _perc2_notes(params: dict, preset) -> list[tuple[str, str]]:
     notes = [(issue.level, f"{issue.con}: {issue.message}") for issue in perc2_validate_cons(params)]
+    notes += _fifty_hz_notes(PERC2_MODEL_ID)
     if (peak := perc2_post_fault_peak_warning(params)) is not None:
         notes.append(("warning", f"Post-fault power peak: {peak}"))
     if preset is not None:
@@ -340,7 +353,8 @@ PERC2_DLL_FIELD_GROUPS = [
     (
         "System and load basis",
         ["FREQ50", "LFM"],
-        ("FREQ50 (ICON(M)) = 1 is meant for a 50 Hz system, but both DLL builds ignore it and work at 60 Hz. LFM "
+        ("FREQ50 (ICON(M)) = 1 is meant for a 50 Hz system, but both DLL builds ignore it and work at 60 Hz. The 60 Hz | 50 Hz "
+         "switch sets it. LFM "
          "sets the MVA base (MW / LFM) and, in v2.3, the voltage reconnect ramps: RAMPA and RAMPUA last their CON x "
          "LFM in PSS/E (the frequency and momentary-cessation ramps do not)."),
     ),
@@ -353,6 +367,7 @@ PERC2_DLL_MC_NOTE = ("Momentary cessation is on (MCFLAG = 1): the preview models
 
 def _perc2_dll_notes(params: dict, preset) -> list[tuple[str, str]]:
     notes = [(issue.level, f"{issue.con}: {issue.message}") for issue in perc2_dll_validate_cons(params)]
+    notes += _fifty_hz_notes(PERC2_DLL_MODEL_ID)
     if flag_on(params, "MCFLAG"):
         notes.append(("info", PERC2_DLL_MC_NOTE))
     return notes
@@ -379,7 +394,7 @@ def _standard_mode_updates(mode: str) -> dict:
 
 
 def _dll_notes(params: dict, preset) -> list[tuple[str, str]]:
-    return []
+    return _fifty_hz_notes(DLL_MODEL_ID)
 
 
 def _standard_notes(params: dict, preset) -> list[tuple[str, str]]:
@@ -414,6 +429,12 @@ class ModelUiSpec:
     @property
     def model(self):
         return get_load_model(self.model_id)
+
+    def field_range(self, name: str) -> tuple[float, float]:
+        """The editor's bounds of a field; those in Hz are written for 60 Hz and follow the system frequency."""
+        lo, hi = self.field_ranges.get(name, (-1000.0, 1000.0))
+        factor = nominal_hz() / 60.0 if name in HZ_CONS else 1.0
+        return lo * factor, hi * factor
 
     def field_names(self) -> list[str]:
         names: list[str] = []

@@ -254,8 +254,7 @@ def _field_widget(spec: ModelUiSpec, field_name: str, value=0.0):
         widget.setValue(int(value))
     else:
         widget = QDoubleSpinBox()
-        lo, hi = spec.field_ranges.get(field_name, (-1000.0, 1000.0))
-        widget.setRange(lo, hi)
+        widget.setRange(*spec.field_range(field_name))
         widget.setDecimals(spec.field_decimals.get(field_name, 4))
         widget.setValue(float(value))
     return widget

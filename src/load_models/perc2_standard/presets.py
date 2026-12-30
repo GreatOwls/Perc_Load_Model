@@ -21,10 +21,10 @@ from __future__ import annotations
 
 import math
 
+from ..base import nominal_hz
 from ..common import preset_bundle
 from .cons import DEFAULT_CONS
 
-HZ_NOMINAL = 60.0
 RECONNECT_VOLTAGE_CEILING = 0.95
 OFF_LOW, OFF_HIGH = 0.0, 99.0  # thresholds a filtered voltage never crosses
 
@@ -67,7 +67,7 @@ def cons_for_preset(preset, block_name: str) -> dict:
         "Tt": float(b["TRA"]), "Tv": float(b["TVM"]), "Tf": float(b["TFRQ"]),
         # The DLL's droop is dP/P0 = DROOPA x df_pu; this model's is dP/MVA = Kdroop x df_pu with MVA = P0 / Ldfact.
         "Kdroop": float(b["DROOPA"]) * ld,
-        "dbfl": -float(b["DBA"]) / HZ_NOMINAL, "dbfh": float(b["DBA"]) / HZ_NOMINAL,
+        "dbfl": -float(b["DBA"]) / nominal_hz(), "dbfh": float(b["DBA"]) / nominal_hz(),
         "Tdelay": float(b.get("CMTDELAY", 0.0)),
         "Trecon": trecon, "Tramp": tramp, "TLreconL": trecon, "TLrampL": tramp,
         "TLreconH": float(b["TRUPA"]), "TLrampH": float(b["RAMPUA"]) / ld,

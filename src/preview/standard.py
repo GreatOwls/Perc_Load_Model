@@ -29,8 +29,8 @@ from editor.model_ui import STANDARD_MODEL_ID
 from load_models.base import (
     FAULT_DURATION,
     FREQUENCY_EVENT_HZ,
-    NOMINAL_FREQUENCY_HZ,
     V_FAULT,
+    nominal_hz,
 )
 from presets.envelope import (
     envelope_bound,
@@ -61,10 +61,10 @@ def _disturbance_panel(fig, sim, params, event_kind, row=1, col=1):
     fig.update_xaxes(range=[0, sim["sim_end"]], row=row, col=col)
     if event_kind == "frequency":
         f_points = sim["f_points"]
-        low = NOMINAL_FREQUENCY_HZ * (1 + params["dbfl"])
-        high = NOMINAL_FREQUENCY_HZ * (1 + params["dbfh"])
-        lo = min([f for _, f in f_points] + [NOMINAL_FREQUENCY_HZ - 2.0]) - 0.5
-        hi = max([f for _, f in f_points] + [NOMINAL_FREQUENCY_HZ + 2.0]) + 0.5
+        low = nominal_hz() * (1 + params["dbfl"])
+        high = nominal_hz() * (1 + params["dbfh"])
+        lo = min([f for _, f in f_points] + [nominal_hz() - 2.0]) - 0.5
+        hi = max([f for _, f in f_points] + [nominal_hz() + 2.0]) + 0.5
         fig.add_hrect(y0=lo, y1=hi, fillcolor="#e5f5ea", opacity=0.7, line_width=0, row=row, col=col)
         if high > low:
             fig.add_hrect(y0=low, y1=high, fillcolor=PLOT_DEADBAND_COLOR, opacity=0.12, line_width=0, row=row, col=col)
@@ -151,8 +151,8 @@ def _voltage_tolerance_panel(fig, params, envelope, overvoltage_envelope, preset
 
 def _frequency_tolerance_panel(fig, params, table, preset_name, event, row=2, col=2):
     """The preset's frequency table and this model's droop deadband. There is no frequency trip to overlay."""
-    low = NOMINAL_FREQUENCY_HZ * (1 + params["dbfl"])
-    high = NOMINAL_FREQUENCY_HZ * (1 + params["dbfh"])
+    low = nominal_hz() * (1 + params["dbfl"])
+    high = nominal_hz() * (1 + params["dbfh"])
     durations, levels = [], [low, high]
     if table:
         durations += [b.min_duration_s for b in table.underfrequency + table.overfrequency]
@@ -161,8 +161,8 @@ def _frequency_tolerance_panel(fig, params, table, preset_name, event, row=2, co
         durations.append(event[0])
         levels.append(event[1])
     xmax = max(450.0, max(durations, default=0.0) * 1.25)
-    y_lo = min([NOMINAL_FREQUENCY_HZ - 4.0] + [f - 1.0 for f in levels])
-    y_hi = max([NOMINAL_FREQUENCY_HZ + 4.0] + [f + 1.0 for f in levels])
+    y_lo = min([nominal_hz() - 4.0] + [f - 1.0 for f in levels])
+    y_hi = max([nominal_hz() + 4.0] + [f + 1.0 for f in levels])
     if table:
         floor = segments_to_points(table.segments("under", xmax))
         ceiling = segments_to_points(table.segments("over", xmax))
@@ -188,13 +188,13 @@ def _frequency_tolerance_panel(fig, params, table, preset_name, event, row=2, co
         region_label(fig, "Trip permitted (under-frequency)", 0.02, 0.03, row, col, PLOT_TRIP_COLOR, "bottom")
         region_label(fig, "Trip permitted (over-frequency)", 0.02, 0.97, row, col, PLOT_TRIP_COLOR, "top")
     else:
-        fig.add_hline(y=NOMINAL_FREQUENCY_HZ, line_color=PLOT_GRID_COLOR, line_width=1.5, row=row, col=col)
+        fig.add_hline(y=nominal_hz(), line_color=PLOT_GRID_COLOR, line_width=1.5, row=row, col=col)
         chip(fig, f"{preset_name or 'No preset selected'}: no published frequency table", 0.02, 0.97, row, col,
               xanchor="left", yanchor="top", color=PLOT_AXIS_TEXT)
     if high > low:
         fig.add_hrect(y0=low, y1=high, fillcolor=PLOT_DEADBAND_COLOR, opacity=0.14, line_width=0, row=row, col=col)
     fig.add_annotation(text=f"<b>Droop deadband {band_text(low, high)}</b>", xref="x domain", yref="y", x=0.98,
-                       y=NOMINAL_FREQUENCY_HZ, xanchor="right", yanchor="middle", showarrow=False, row=row, col=col,
+                       y=nominal_hz(), xanchor="right", yanchor="middle", showarrow=False, row=row, col=col,
                        font={"color": PLOT_DEADBAND_COLOR, "size": 11}, bgcolor="rgba(255,255,255,0.85)")
     chip(fig, "No frequency trip in this model", 0.98, 0.30, row, col, color=NOT_MODELLED_COLOR)
     if event:

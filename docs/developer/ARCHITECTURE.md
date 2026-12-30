@@ -57,7 +57,7 @@ perc-studio/
 │   │   ├── launcher.py          # the perc-studio command: opens the window, or hands a command to the CLI
 │   │   ├── build_info.py        # version and build commit
 │   │   ├── resources.py         # data-file paths, source checkout or frozen build
-│   │   ├── settings.py          # small settings in LOCALAPPDATA (run folder, last .dyr folder)
+│   │   ├── settings.py          # small settings in LOCALAPPDATA (run folder, last .dyr folder, 60/50 Hz)
 │   │   ├── config.py            # default facility/model values shared by the UI and exports
 │   │   └── tokens.py            # design tokens (colours, sizes, fonts) the stylesheet and the charts are built from
 │   ├── ui/                      # PySide6 widgets only; nothing here computes a result
@@ -103,7 +103,7 @@ perc-studio/
 │   │   └── runner.py            # PsseRunner contract, mock runner, FaultScenario/SimulationResult
 │   ├── load_models/             # one subpackage per model; see ADDING_A_LOAD_MODEL.md
 │   │   ├── __init__.py          # registry: LOAD_MODELS, get_load_model, find_model_for_dyr
-│   │   ├── base.py              # the LoadModel contract + shared .dyr helpers
+│   │   ├── base.py              # the LoadModel contract, shared .dyr helpers, system frequency
 │   │   ├── common.py            # helpers the PERC models share: flag_on, preset_bundle, the simulator time grid
 │   │   ├── perc1_dll/           # cons.py, dyr.py, simulation.py
 │   │   ├── perc1_standard/      # cons.py, dyr.py, presets.py (PSS/E 36.7 PERCxx1U)

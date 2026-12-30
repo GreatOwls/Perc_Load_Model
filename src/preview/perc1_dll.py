@@ -10,8 +10,8 @@ import plotly.graph_objects as go
 from load_models.base import (
     FAULT_DURATION,
     FREQUENCY_EVENT_HZ,
-    NOMINAL_FREQUENCY_HZ,
     V_FAULT,
+    nominal_hz,
 )
 from load_models.perc1_dll.cons import (
     OVERFREQUENCY_TRIP_CONS,
@@ -116,8 +116,8 @@ def _add_disturbance_panel(fig, sim, params, event_kind, row=1, col=1):
         uf = _frequency_trip_point(params, "under")
         of = _frequency_trip_point(params, "over")
         levels = [f for _, f in f_points] + [uf[2], of[2]]
-        f_lo = min(levels + [NOMINAL_FREQUENCY_HZ - 2.0]) - 0.5
-        f_hi = max(levels + [NOMINAL_FREQUENCY_HZ + 2.0]) + 0.5
+        f_lo = min(levels + [nominal_hz() - 2.0]) - 0.5
+        f_hi = max(levels + [nominal_hz() + 2.0]) + 0.5
         uf_f, of_f = uf[2], of[2]
         fig.add_hrect(y0=f_lo, y1=uf_f, fillcolor="#fbeae8", opacity=0.7, line_width=0, row=row, col=col)
         fig.add_hrect(y0=uf_f, y1=of_f, fillcolor="#e5f5ea", opacity=0.7, line_width=0, row=row, col=col)
@@ -134,7 +134,7 @@ def _add_disturbance_panel(fig, sim, params, event_kind, row=1, col=1):
             chip(fig, f"{label} {freq:.2f} Hz · trips after {format_seconds(delay)}", 0.99, y,
                   row, col, color=PLOT_DEADBAND_COLOR)
         fig.update_yaxes(title_text="Frequency (Hz)", range=[f_lo, f_hi], row=row, col=col)
-        _point_out_short_event(fig, sim, sim["fault_frequency_hz"], NOMINAL_FREQUENCY_HZ,
+        _point_out_short_event(fig, sim, sim["fault_frequency_hz"], nominal_hz(),
                                f"{sim['fault_frequency_hz']:.2f} Hz for {format_seconds(sim['fault_duration_s'])}",
                                row, col)
         return
@@ -311,8 +311,8 @@ def _add_frequency_tolerance_panel(fig, params, table, preset_name, event, row=2
     xmax = max(450.0, max(durations, default=0.0) * 1.25)
     # A full 1 Hz of headroom beyond every plotted level keeps the corner region
     # labels and the compliance chip clear of the boundary lines and markers.
-    y_lo = min([NOMINAL_FREQUENCY_HZ - 4.0] + [f - 1.0 for f in levels])
-    y_hi = max([NOMINAL_FREQUENCY_HZ + 4.0] + [f + 1.0 for f in levels])
+    y_lo = min([nominal_hz() - 4.0] + [f - 1.0 for f in levels])
+    y_hi = max([nominal_hz() + 4.0] + [f + 1.0 for f in levels])
 
     if table:
         floor = segments_to_points(table.segments("under", xmax))
@@ -339,7 +339,7 @@ def _add_frequency_tolerance_panel(fig, params, table, preset_name, event, row=2
         region_label(fig, "Trip permitted (under-frequency)", 0.02, 0.03, row, col, PLOT_TRIP_COLOR, "bottom")
         region_label(fig, "Trip permitted (over-frequency)", 0.02, 0.97, row, col, PLOT_TRIP_COLOR, "top")
     else:
-        fig.add_hline(y=NOMINAL_FREQUENCY_HZ, line_color=PLOT_GRID_COLOR, line_width=1.5, row=row, col=col)
+        fig.add_hline(y=nominal_hz(), line_color=PLOT_GRID_COLOR, line_width=1.5, row=row, col=col)
         source = preset_name or "No preset selected"
         chip(fig, f"{source}: no published frequency table", 0.02, 0.97, row, col,
               xanchor="left", yanchor="top", color=PLOT_AXIS_TEXT)

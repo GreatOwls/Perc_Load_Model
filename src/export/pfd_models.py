@@ -8,9 +8,11 @@ the ones the model ignores are `unused`.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
+from load_models.base import nominal_hz
 from load_models.common import DT, flag_on
 from load_models.perc1_dll.cons import PERC1_CON_ORDER
 from load_models.perc1_standard.cons import CON_NAMES as PERC1_STANDARD_CONS
@@ -65,8 +67,8 @@ _DLL_INTERNALS = (
 # order of the equation ("below": left, bottom). A state needs a name of its own to be passed on (vm = xv).
 # PowerFactory reads at most 80 characters a line; "&" in column 1 continues the line above.
 _DLL_STAGES = """\
-! Frequency CONs are in Hz on a 60 Hz base: fe = 1 pu is always 60 Hz here, so
-! in a 50 Hz network 58 Hz acts at 48.33 Hz.
+! Frequency CONs are in Hz on a 60 Hz base: fe = 1 pu always counts as 60 Hz,
+! whatever the network's nominal frequency is.
 inc(xv) = u
 inc(xf) = fe*60
 inc(pref) = min(1, IPMAXA*u/LFM)/pow(u,NPA)
@@ -241,8 +243,8 @@ _STANDARD_INTERNALS = (
     "ipmw", "iqmv", "qpe", "qsh",
 )
 _STANDARD_START = """\
-! Frequency settings are on a 60 Hz base: fe = 1 pu is always 60 Hz here, so in
-! a 50 Hz network 58 Hz acts at 48.33 Hz.
+! Frequency settings are on a 60 Hz base: fe = 1 pu always counts as 60 Hz,
+! whatever the network's nominal frequency is.
 inc(V0) = u
 inc(xv) = u
 inc(xf) = 0
@@ -486,3 +488,9 @@ DSL_MODELS = {
         + _STANDARD_START + _PERC2_STANDARD_LOGIC + _STANDARD_POWER,
         _prepare_perc2_standard, validate_perc2_standard, _PERC2_STANDARD_UNUSED),
 }
+
+
+def dsl_model(model_id: str) -> DslModel:
+    """The model for the app's system frequency. The equations above are written for 60 Hz, their only 60."""
+    model = DSL_MODELS[model_id]
+    return replace(model, equations=re.sub(r"\b60\b", f"{nominal_hz():g}", model.equations))

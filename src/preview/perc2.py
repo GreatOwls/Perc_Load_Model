@@ -27,8 +27,8 @@ from editor.model_ui import PERC2_MODEL_ID
 from load_models.base import (
     FAULT_DURATION,
     FREQUENCY_EVENT_HZ,
-    NOMINAL_FREQUENCY_HZ,
     V_FAULT,
+    nominal_hz,
 )
 from presets.envelope import (
     envelope_bound,
@@ -65,12 +65,12 @@ def _disturbance_panel(fig, sim, params, event_kind, row=1, col=1):
     fig.update_xaxes(range=[0, sim["sim_end"]], row=row, col=col)
     if event_kind == "frequency":
         f_points = sim["f_points"]
-        low = NOMINAL_FREQUENCY_HZ * (1 + params["dbfl"])
-        high = NOMINAL_FREQUENCY_HZ * (1 + params["dbfh"])
+        low = nominal_hz() * (1 + params["dbfl"])
+        high = nominal_hz() * (1 + params["dbfh"])
         ceases = perc2_frequency_points(params)
         levels = [f for _, f in f_points] + [f for f, *_r in ceases]
-        lo = min(levels + [NOMINAL_FREQUENCY_HZ - 2.0]) - 0.5
-        hi = max(levels + [NOMINAL_FREQUENCY_HZ + 2.0]) + 0.5
+        lo = min(levels + [nominal_hz() - 2.0]) - 0.5
+        hi = max(levels + [nominal_hz() + 2.0]) + 0.5
         if high > low:
             fig.add_hrect(y0=low, y1=high, fillcolor=PLOT_DEADBAND_COLOR, opacity=0.12, line_width=0, row=row, col=col)
         for f, *_r in ceases:
@@ -181,8 +181,8 @@ def _voltage_tolerance_panel(fig, params, envelope, overvoltage_envelope, preset
 def _frequency_tolerance_panel(fig, params, table, preset_name, event, row=2, col=2):
     """The preset's frequency table with the FLC1/FHC1 cease points. Returns the verdict rows for the title."""
     points = perc2_frequency_points(params)
-    low = NOMINAL_FREQUENCY_HZ * (1 + params["dbfl"])
-    high = NOMINAL_FREQUENCY_HZ * (1 + params["dbfh"])
+    low = nominal_hz() * (1 + params["dbfl"])
+    high = nominal_hz() * (1 + params["dbfh"])
     durations, levels = [d for _f, d, *_r in points], [low, high] + [f for f, *_r in points]
     if table:
         durations += [b.min_duration_s for b in table.underfrequency + table.overfrequency]
@@ -191,8 +191,8 @@ def _frequency_tolerance_panel(fig, params, table, preset_name, event, row=2, co
         durations.append(event[0])
         levels.append(event[1])
     xmax = max(450.0, max(durations, default=0.0) * 1.25)
-    y_lo = min([NOMINAL_FREQUENCY_HZ - 4.0] + [f - 1.0 for f in levels])
-    y_hi = max([NOMINAL_FREQUENCY_HZ + 4.0] + [f + 1.0 for f in levels])
+    y_lo = min([nominal_hz() - 4.0] + [f - 1.0 for f in levels])
+    y_hi = max([nominal_hz() + 4.0] + [f + 1.0 for f in levels])
     if table:
         floor = segments_to_points(table.segments("under", xmax))
         ceiling = segments_to_points(table.segments("over", xmax))
@@ -212,7 +212,7 @@ def _frequency_tolerance_panel(fig, params, table, preset_name, event, row=2, co
                                  hoverinfo="skip"), row=row, col=col)
         region_label(fig, "Must ride through", 0.02, 0.50, row, col, PLOT_RECONNECT_COLOR, "middle")
     else:
-        fig.add_hline(y=NOMINAL_FREQUENCY_HZ, line_color=PLOT_GRID_COLOR, line_width=1.5, row=row, col=col)
+        fig.add_hline(y=nominal_hz(), line_color=PLOT_GRID_COLOR, line_width=1.5, row=row, col=col)
         chip(fig, f"{preset_name or 'No preset selected'}: no published frequency table", 0.02, 0.97, row, col,
               xanchor="left", yanchor="top", color=PLOT_AXIS_TEXT)
     if high > low:

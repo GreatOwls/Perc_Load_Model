@@ -26,8 +26,8 @@ from editor.model_ui import (
 from load_models.base import (
     FAULT_DURATION,
     FREQUENCY_EVENT_HZ,
-    NOMINAL_FREQUENCY_HZ,
     V_FAULT,
+    nominal_hz,
 )
 from load_models.perc1_dll.cons import OVERFREQUENCY_TRIP_CONS, UNDERFREQUENCY_TRIP_CONS
 from load_models.perc1_dll.simulation import (
@@ -139,11 +139,11 @@ def _mw(fraction: float, block_mw: float | None) -> str:
 def event_title(event: Event, block_label: str | None = None) -> str:
     if event.kind == "frequency":
         f = event.frequency_hz
-        kind = "Under-frequency" if f < NOMINAL_FREQUENCY_HZ else "Over-frequency" if f > NOMINAL_FREQUENCY_HZ \
+        kind = "Under-frequency" if f < nominal_hz() else "Over-frequency" if f > nominal_hz() \
             else "Nominal-frequency"
         text = f"{kind} event: {f:.2f} Hz for {fmt_seconds(event.duration_s)}"
     else:
-        cycles = event.duration_s * 60.0
+        cycles = event.duration_s * nominal_hz()
         word = "swell" if event.voltage_pu > 1.0 else "sag"
         text = f"{cycles:g}-cycle {word} to {event.voltage_pu:.2f} pu"
     return f"{block_label} · {text}" if block_label else text

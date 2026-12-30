@@ -21,7 +21,7 @@ behavior"):
   therefore makes the block cycle.
 - **Power.** A current order Ip lags its target on `TRA`. The target is
   FRACON * clip(Pref * VFILT^NPA * (1 + droop) * LFM / VFILT, IPMINA, IPMAXA),
-  with droop = `DROOPA` * db(f - 60, `DBA`) / 60 and Pref = min(1,
+  with droop = `DROOPA` * db(f - f0, `DBA`) / f0 (f0 = the system frequency) and Pref = min(1,
   `IPMAXA`/`LFM`). The block draws P = V * Ip / `LFM`. So a constant-power
   block is current-limited in a deep sag, P dips and recovers at sag onset,
   overshoots towards 1/V on recovery, and decays over `TRA` after a trip.
@@ -39,8 +39,8 @@ from ..base import (
     FAULT_START,
     FREQUENCY_EVENT_DURATION,
     FREQUENCY_EVENT_HZ,
-    NOMINAL_FREQUENCY_HZ,
     V_FAULT,
+    nominal_hz,
 )
 from .cons import (
     OVERFREQUENCY_RECONNECT_CONS,
@@ -240,7 +240,7 @@ def _power_trace(p, volt, freq, fracon_points, key_times, sim_end):
 
     def target(t):
         vf = max(volt.at(t), 1e-3)
-        droop = droopa * _deadband(freq.at(t) - NOMINAL_FREQUENCY_HZ, dba) / NOMINAL_FREQUENCY_HZ
+        droop = droopa * _deadband(freq.at(t) - nominal_hz(), dba) / nominal_hz()
         order = pref * vf ** npa * (1.0 + droop) * lfm / vf
         return _fracon_at(fracon_points, t) * min(max(order, ipmin), ipmax)
 
@@ -294,7 +294,7 @@ def _response(p, kind, fault_duration_s, level, recovery_level):
         reconnect = {"under": (p["TDRA"], p["RAMPA"]), "over": (_con(p, "TRUPA"), _con(p, "RAMPUA"))}
         tau = _con(p, "TVM")
     else:
-        nominal = NOMINAL_FREQUENCY_HZ
+        nominal = nominal_hz()
         under = [(_con(p, UNDERFREQUENCY_TRIP_CONS[0]), _con(p, UNDERFREQUENCY_TRIP_CONS[1]))]
         over = [(_con(p, OVERFREQUENCY_TRIP_CONS[0]), _con(p, OVERFREQUENCY_TRIP_CONS[1]))]
         window = (_con(p, UNDERFREQUENCY_RECONNECT_CONS[0]), _con(p, OVERFREQUENCY_RECONNECT_CONS[0]))
@@ -338,7 +338,7 @@ def _response(p, kind, fault_duration_s, level, recovery_level):
     volt_segments = [(0.0, 1.0), (FAULT_START, level), (fault_end, recovery_level)] if kind == "voltage" \
         else [(0.0, 1.0)]
     freq_segments = [(0.0, nominal), (FAULT_START, level), (fault_end, recovery_level)] if kind == "frequency" \
-        else [(0.0, NOMINAL_FREQUENCY_HZ)]
+        else [(0.0, nominal_hz())]
     volt = _Filtered(volt_segments, _con(p, "TVM"))
     freq = _Filtered(freq_segments, _con(p, "TFRQ"))
     key_times = [FAULT_START, fault_end] + [tr["time"] for tr in trips] + \
@@ -416,13 +416,14 @@ def simulate_perc1_response(p, fault_duration_s=FAULT_DURATION, fault_voltage_pu
 
 def simulate_perc1_frequency_response(p, fault_duration_s=FREQUENCY_EVENT_DURATION,
                                       fault_frequency_hz=FREQUENCY_EVENT_HZ,
-                                      recovery_frequency_hz=NOMINAL_FREQUENCY_HZ):
+                                      recovery_frequency_hz=None):
     """The frequency-side counterpart of simulate_perc1_response(): frequency
     steps to `fault_frequency_hz`, holds for `fault_duration_s`, then returns
     to `recovery_frequency_hz`. The DLL has ONE frequency trip point per
     direction (FUFTP1/TUFTP1, FOFTP1/TOFTP1); stages 2-4 are ignored even when
     set. Power follows the droop while the block is online."""
-    return _response(p, "frequency", fault_duration_s, fault_frequency_hz, recovery_frequency_hz)
+    return _response(p, "frequency", fault_duration_s, fault_frequency_hz,
+                     nominal_hz() if recovery_frequency_hz is None else recovery_frequency_hz)
 
 
 def simulate_perc1_event(p, event_kind, fault_duration_s, fault_voltage_pu=V_FAULT,

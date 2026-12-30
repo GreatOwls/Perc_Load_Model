@@ -53,11 +53,21 @@ from editor.model_ui import (
     get_ui_spec,
 )
 from editor.user_model import USER_DEFINED_ID, USER_DEFINED_LABEL
-from export.dyr import build_dyr_text
+from export.dyr import (
+    build_dyr_text,
+    dyr_refusal,
+    dyr_warnings,
+    fifty_hz_comments,
+)
 from export.pfd import pfd_blocks, start_pfd_export
 from export.report import build_html_report
 from load_models import get_load_model
-from load_models.base import RECORD_SCOPES, record_number
+from load_models.base import (
+    RECORD_SCOPES,
+    nominal_hz,
+    record_number,
+    set_nominal_hz,
+)
 from load_models.clod.cons import (
     CLOD_DISPLAY_FIELDS,
     check_clod_shares,
@@ -151,10 +161,12 @@ class MainWindow(QMainWindow):
         self.mode_fields: dict[str, QWidget] = {}
         self.setWindowTitle("PERC Studio")
         self.resize(1320, 860)
-        self.setMinimumSize(1080, 720)
+        self.setMinimumSize(1180, 720)  # what the app bar needs
         _apply_app_theme()
 
+        set_nominal_hz(50 if settings.get(settings.SYSTEM_HZ) == 50 else 60)
         self.shell = AppShell()
+        self.shell.frequency_switch.changed.connect(lambda hz: self._set_system_frequency(float(hz)))
         self.tabs = TabsCompat(self.shell)
         self.screening_tab = self._build_screening_tab()
         self.post_tab = self._build_post_commissioning_tab()
@@ -203,6 +215,39 @@ class MainWindow(QMainWindow):
     def _confirm(self, title: str, text: str) -> bool:
         answer = QMessageBox.question(self, title, text, QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
         return answer == QMessageBox.Yes
+
+    # --- the 60 Hz | 50 Hz switch ---------------------------------------------------------------------------
+
+    def _ask_scale(self, text: str, hz: float) -> bool | None:
+        """Whether to scale the user's own frequency settings for a system of `hz`; None is Cancel."""
+        box = QMessageBox(QMessageBox.Question, "Frequency settings", text, parent=self)
+        example = "58 Hz becomes 48.33 Hz" if hz == 50 else "48 Hz becomes 57.6 Hz"
+        box.setInformativeText(f"Scale them for a {hz:g} Hz system ({example}), or keep them as they are?")
+        scale = box.addButton(f"Scale for {hz:g} Hz", QMessageBox.YesRole)
+        keep = box.addButton("Keep as they are", QMessageBox.NoRole)
+        box.addButton(QMessageBox.Cancel)
+        box.setDefaultButton(scale)
+        box.exec()
+        return {scale: True, keep: False}.get(box.clickedButton())
+
+    def _set_system_frequency(self, hz: float) -> None:
+        if hz == nominal_hz():
+            return
+        factor = hz / nominal_hz()
+        own = [f"{ctrl.title}: {values}" for ctrl in self.controllers.values() if (values := ctrl.own_hz_values())]
+        scale = True
+        if own:
+            scale = self._ask_scale("These frequency settings were typed or imported:\n" + "\n".join(own), hz)
+            if scale is None:
+                self.shell.frequency_switch.set_current(f"{nominal_hz():g}")
+                return
+        set_nominal_hz(hz)
+        self.shell.frequency_switch.set_current(f"{hz:g}")
+        settings.set_value(settings.SYSTEM_HZ, int(hz))
+        for ctrl in self.controllers.values():
+            ctrl.on_system_frequency_changed(factor, scale)
+        self._generate_screening_output()
+        self._generate_post_output()
 
     # --- block delegations ---------------------------------------------------------------------------------
 
@@ -459,6 +504,9 @@ class MainWindow(QMainWindow):
     def _screening_dyr_text(self) -> str:
         ctrl = self.controllers["screening"]
         state = self._state_from_screening_form()
+        blocks = {"report_kind": "screening", "it_model_id": ctrl.model_id}
+        if refusal := dyr_refusal(blocks):
+            raise ValueError(refusal)
         params = ctrl.collect_params()
         scope = state["record_scope"]
         number = record_number(scope, state["bus_number"], state["subsystem_number"])
@@ -502,13 +550,15 @@ class MainWindow(QMainWindow):
             (f"/ Approximate load: {state['screening_active_power_mw']:.3f} MW, "
              f"{state['screening_reactive_power_mvar']:.3f} Mvar"),
             *model_lines,
+            *fifty_hz_comments(blocks),
             "/",
             get_load_model(model_id).build_dyr_record(number, state["load_id_it"], params, scope=scope),
         ]
         return "\n".join(lines) + "\n"
 
-    def _save_text(self, title: str, build, default_name: str, filters: str) -> None:
-        """Save what `build()` returns, or say why it cannot be written (values a model's record writer refuses)."""
+    def _save_text(self, title: str, build, default_name: str, filters: str, warnings: list[str] = ()) -> None:
+        """Save what `build()` returns, or say why it cannot be written (values a model's record writer refuses). Then
+        show `warnings` about it."""
         try:
             text = build()
         except ValueError as error:
@@ -517,10 +567,12 @@ class MainWindow(QMainWindow):
         path, _ = QFileDialog.getSaveFileName(self, title, default_name, filters)
         if path:
             Path(path).write_text(text, encoding="utf-8")
+            if warnings:
+                QMessageBox.warning(self, title, "The file was written. " + "\n\n".join(warnings))
 
     def _save_screening_output(self) -> None:
         self._save_text("Save .dyr file", self._screening_dyr_text, "screening_model.dyr",
-                        "DYR Files (*.dyr);;Text Files (*.txt)")
+                        "DYR Files (*.dyr);;Text Files (*.txt)", dyr_warnings(self._state_from_screening_report_form()))
 
     def _save_screening_pfd(self) -> None:
         self._save_pfd(self._state_from_screening_report_form(), "screening_model.pfd")
@@ -1080,6 +1132,7 @@ class MainWindow(QMainWindow):
         rows = [
             ("Bus number", state.get("bus_number", "")),
             ("Bus name", state.get("bus_name", "")),
+            ("System frequency", f"{nominal_hz():g} Hz"),
             ("Load MW", f"{total:.2f}"),
             ("IT block MW", f"{total * float(state.get('pct_it', 0.0)) / 100.0:.2f}"),
             ("VFD block MW", f"{total * float(state.get('pct_cooling_vfd', 0.0)) / 100.0:.2f}"),
@@ -1121,8 +1174,9 @@ class MainWindow(QMainWindow):
                         "post_commissioning_report.html", "HTML Files (*.html)")
 
     def _save_post_output(self) -> None:
-        self._save_text("Save .dyr file", lambda: build_dyr_text(self._state_from_post_form()),
-                        "post_commissioning_model.dyr", "DYR Files (*.dyr);;Text Files (*.txt)")
+        state = self._state_from_post_form()
+        self._save_text("Save .dyr file", lambda: build_dyr_text(state), "post_commissioning_model.dyr",
+                        "DYR Files (*.dyr);;Text Files (*.txt)", dyr_warnings(state))
 
     def _save_post_pfd(self) -> None:
         self._save_pfd(self._state_from_post_form(), "post_commissioning_model.pfd")

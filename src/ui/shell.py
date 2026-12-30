@@ -31,6 +31,8 @@ from app.config import (
     ENGINEERING_TOOL_NOTICE,
     TVA_LOGO_PATH,
 )
+from load_models.base import nominal_hz
+from ui.components import SegmentedControl
 from ui.theme import repolish
 
 APP_TITLE = "PERC Studio"
@@ -149,6 +151,12 @@ class AppShell(QWidget):
         row.addLayout(self._run_row)
         row.addStretch(1)
 
+        self.frequency_switch = SegmentedControl([("60", "60 Hz"), ("50", "50 Hz")], f"{nominal_hz():g}")
+        self.frequency_switch.setAccessibleName("System frequency")
+        self.frequency_switch.setToolTip("System frequency of Screening and Post-Commissioning. Black-Box Validation "
+                                         "always runs at 60 Hz.")
+        row.addWidget(self.frequency_switch, alignment=Qt.AlignVCenter)
+        row.addSpacing(10)
         self.version_pill = QLabel(version_pill_text())
         self.version_pill.setObjectName("versionPill")
         self.version_pill.setFixedHeight(24)

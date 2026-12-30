@@ -47,7 +47,7 @@ PERC1's, so the error is reported against the older model. `.dyr` import routes 
 
 | Value | Meaning (measured) |
 |---|---|
-| `FREQ50` (ICON(M)) | The document's 50 Hz flag. **Ignored**: the DLL always measures 60 Hz x (1 + deviation). The app writes 0 and warns on anything else |
+| `FREQ50` (ICON(M)) | The document's 50 Hz flag. **Ignored**: the DLL always measures 60 Hz x (1 + deviation). The app writes 0 and warns on anything else; at 50 Hz it sets 1 and refuses to write a `.dyr` |
 | `MCFLAG` (ICON(M+1)) | 1 = momentary cessation on; any other value is off |
 | `TAQ`, `TBQ` | Q lead-lag (1 + sTAQ)/(1 + sTBQ). Both 0 bypasses it; TAQ with TBQ = 0 returns NaN |
 | `RAMPAMC`, `RAMPUAMC` | ramp after a low / high cessation, in seconds (not x LFM) |

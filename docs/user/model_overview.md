@@ -90,7 +90,8 @@ The PSS/E runs behind these counts are in the authors' PSS/E validation library,
 - **You need a frequency trip that reconnects:** the PERC1 DLL or the PERC2 DLL. PERC2
   standard's frequency cease is permanent, and PERC1 standard has none.
 - **Your network is 50 Hz:** neither DLL works as documented. Both measure frequency against
-  60 Hz whatever the model's 50 Hz flag says.
+  60 Hz whatever the model's 50 Hz flag says. The app writes no `.dyr` for them at 50 Hz; see
+  [50 Hz systems](getting_started.md#50-hz-systems).
 - **Your team's study must match NERC's Level 3 Alert baseline:** PERC1, either variant, is
   the model it names; PERC2 is the newer, more capable one.
 

@@ -23,8 +23,8 @@ from ..base import (
     FAULT_START,
     FREQUENCY_EVENT_DURATION,
     FREQUENCY_EVENT_HZ,
-    NOMINAL_FREQUENCY_HZ,
     V_FAULT,
+    nominal_hz,
 )
 from ..common import flag_on
 from ..perc1_dll.simulation import (
@@ -199,7 +199,7 @@ def _voltage_response(c, fault_duration_s, level, recovery_level):
     sim_end = max(sim_end, fault_end + settle)
 
     volt = _Filtered([(0.0, 1.0), (FAULT_START, level), (fault_end, recovery_level)], tau)
-    freq = _Filtered([(0.0, NOMINAL_FREQUENCY_HZ)], c["TFRQ"])
+    freq = _Filtered([(0.0, nominal_hz())], c["TFRQ"])
     key_times = [FAULT_START, fault_end] + [tr["time"] for tr in trips] + \
         [x for r in reconnects for x in (r["start"], r["end"])]
     p_points, pref = _power_trace(c, volt, freq, result["fracon_points"], key_times, sim_end)
@@ -257,8 +257,8 @@ def simulate_perc2_dll_response(cons, fault_duration_s=FAULT_DURATION, fault_vol
 
 def simulate_perc2_dll_frequency_response(cons, fault_duration_s=FREQUENCY_EVENT_DURATION,
                                           fault_frequency_hz=FREQUENCY_EVENT_HZ,
-                                          recovery_frequency_hz=NOMINAL_FREQUENCY_HZ):
-    """A held frequency (the voltage stays at 1.0 pu, so momentary cessation never acts). The DLL measures frequency
-    against 60 Hz whatever ICON(M) says."""
+                                          recovery_frequency_hz=None):
+    """A held frequency (the voltage stays at 1.0 pu, so momentary cessation never acts). The DLL itself measures
+    frequency against 60 Hz whatever ICON(M) says; this uses the app's system frequency."""
     return simulate_perc1_frequency_response(perc1_equivalent(cons), fault_duration_s, fault_frequency_hz,
                                              recovery_frequency_hz)

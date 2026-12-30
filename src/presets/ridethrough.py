@@ -33,8 +33,9 @@ preset leaves it None and exports the vendor-typical frequency CONs unchanged.
 from __future__ import annotations
 
 import itertools
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
+from load_models.base import nominal_hz, scale_hz
 from load_models.perc1_dll.cons import (
     PERC1_FIXED_DEFAULTS,
     frequency_stage_cons,
@@ -149,6 +150,25 @@ class RideThroughPreset:
     # None when the source publishes no frequency ride-through table; the
     # bundles then keep PERC1_FIXED_DEFAULTS' vendor-typical frequency CONs.
     frequency_ride_through: FrequencyRideThrough | None = None
+
+
+def at_system_frequency(preset: RideThroughPreset) -> RideThroughPreset:
+    """The preset for the app's system frequency. The library is written for 60 Hz; at 50 Hz every frequency keeps its
+    percentage of nominal (58.8 Hz becomes 49 Hz)."""
+    factor = nominal_hz() / 60.0
+    if factor == 1.0:
+        return preset
+
+    def bands(rows):
+        return tuple(replace(band, limit_hz=round(band.limit_hz * factor, 4)) for band in rows)
+
+    table = preset.frequency_ride_through
+    if table is not None:
+        table = replace(table, continuous_low_hz=round(table.continuous_low_hz * factor, 4),
+                        continuous_high_hz=round(table.continuous_high_hz * factor, 4),
+                        underfrequency=bands(table.underfrequency), overfrequency=bands(table.overfrequency))
+    return replace(preset, it_bundle=scale_hz(preset.it_bundle, factor), vfd_bundle=scale_hz(preset.vfd_bundle, factor),
+                   frequency_ride_through=table)
 
 
 def collapsed_point(envelope: list[RideThroughStep]) -> RideThroughStep:

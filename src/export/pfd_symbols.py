@@ -9,7 +9,8 @@ import re
 
 from export.pfd_diagram import BOTTOM, LABEL, LEFT, PAGES, ROUND, TOP, Block, Layout
 from export.pfd_models import DSL_INPUTS, DslModel
-from export.pfd_variables import VARIABLES
+from export.pfd_variables import variable
+from load_models.base import nominal_hz
 
 HEADING = 50.0  # mm above the blocks for the title, the states and the notes
 # PowerFactory shows 255, 255, 255 as grey.
@@ -111,8 +112,8 @@ def drawing(model_id: str, model: DslModel, blocks: list[Block], plan: Layout) -
     elements += [_shape("Rectangle", middle, top - 12, 190, 20, "black"),
                  _text(middle, top - 8, f"Load Characteristic {model.name}", 20, WHITE, style="Bold"),
                  _text(middle, top - 16, "Power Electronic Load Model With Reconnecting and Ceasing", 14, WHITE)]
-    states = [f"{i} − {name}: {VARIABLES[model_id][name][1]}" for i, name in enumerate(model.states, 1)]
-    notes = _NOTES["standard" if model_id.endswith("standard") else "dll"]
+    states = [f"{i} − {name}: {variable(model_id, name)[1]}" for i, name in enumerate(model.states, 1)]
+    notes = [note.replace("60 Hz", f"{nominal_hz():g} Hz") for note in _NOTES["standard" if model_id.endswith("standard") else "dll"]]
     for x, title, lines in ((10, "States", states), (wide - 125, "Initial values and names", notes)):
         height = 4 * len(lines) + 7
         elements += [_shape("Rectangle", x + 57.5, top - 2 - height / 2, 115, height),

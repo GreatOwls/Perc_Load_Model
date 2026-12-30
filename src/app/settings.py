@@ -3,7 +3,7 @@
 The selected PSS/E install is kept separately, in Roaming `%APPDATA%` (`blackbox.psse_install.settings_path`).
 
 Qt-free. Only plain values are stored: the black-box run folder, the last folder a .dyr was
-opened from, the window size and the last tab. A tolerance-curve overlay and the edit
+opened from, the window size, the last tab and the 60 Hz | 50 Hz choice. A tolerance-curve overlay and the edit
 baselines are deliberately never stored: each run and each session starts without them.
 """
 
@@ -17,7 +17,8 @@ RUN_ROOT = "blackbox.run_root"
 LAST_DYR_DIR = "last_dyr_dir"
 WINDOW_SIZE = "window.size"
 LAST_TAB = "window.last_tab"
-KNOWN_KEYS = (RUN_ROOT, LAST_DYR_DIR, WINDOW_SIZE, LAST_TAB)
+SYSTEM_HZ = "system_hz"
+KNOWN_KEYS = (RUN_ROOT, LAST_DYR_DIR, WINDOW_SIZE, LAST_TAB, SYSTEM_HZ)
 NEVER_STORED = ("tolerance.overlay", "edit.baseline")
 APP_FOLDER = "perc-studio"
 OLD_APP_FOLDER = "perc1-param-app"  # the folder name before 1.2.0

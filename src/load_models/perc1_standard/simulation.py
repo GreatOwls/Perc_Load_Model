@@ -29,8 +29,8 @@ from ..base import (
     FAULT_START,
     FREQUENCY_EVENT_DURATION,
     FREQUENCY_EVENT_HZ,
-    NOMINAL_FREQUENCY_HZ,
     V_FAULT,
+    nominal_hz,
 )
 from ..common import (  # noqa: F401 - DT/OUTPUT_DT/MAX_POINTS are part of the module's API
     DT,
@@ -128,7 +128,7 @@ def _run(c, v_of_t, f_of_t, t_end):
     for k in range(n + 1):
         t = k * DT
         v = max(v_of_t(t), MIN_VOLTAGE)
-        f_dev = f_of_t(t) / NOMINAL_FREQUENCY_HZ - 1.0
+        f_dev = f_of_t(t) / nominal_hz() - 1.0
         vtf = v if tv == 0 else vtf + (v - vtf) * (1 - math.exp(-DT / tv))
         ftf = f_dev if tf == 0 else ftf + (f_dev - ftf) * (1 - math.exp(-DT / tf))
         frac = logic.step(t, vtf)
@@ -137,7 +137,7 @@ def _run(c, v_of_t, f_of_t, t_end):
         i_cmd = _limit((ldfact + droop) * (vtf ** c["nP"]) / max(vtf, MIN_VOLTAGE), c["Ipmin"], c["Ipmax"])
         i_out = i_cmd * frac
         i_state = i_out if i_state is None else i_state + (i_out - i_state) * (1 - math.exp(-DT / tt))
-        rows.append((t, v, v * i_state / ldfact, frac, NOMINAL_FREQUENCY_HZ * (1 + f_dev)))
+        rows.append((t, v, v * i_state / ldfact, frac, nominal_hz() * (1 + f_dev)))
     return rows, logic
 
 
@@ -172,7 +172,7 @@ def simulate_perc1_standard_response(c, fault_duration_s=FAULT_DURATION, fault_v
     # Long enough for the ramp to finish after the fault clears.
     tail = max(c["Trecon"], 0.0) + max(c["Tramp"], 0.0) + 1.0 if c["fcease"] > 0 else 1.0
     t_end = fault_end + min(tail, 3600.0)
-    rows, logic = _run(c, v_of_t, lambda t: NOMINAL_FREQUENCY_HZ, t_end)
+    rows, logic = _run(c, v_of_t, lambda t: nominal_hz(), t_end)
     return _response(rows, logic, c, event_kind="voltage", fault_duration_s=fault_duration_s,
                      extra={"fault_voltage_pu": fault_voltage_pu}, fault_end=fault_end)
 
@@ -182,7 +182,7 @@ def simulate_perc1_standard_frequency_response(c, fault_duration_s=FREQUENCY_EVE
     fault_end = FAULT_START + fault_duration_s
 
     def f_of_t(t):
-        return fault_frequency_hz if FAULT_START <= t < fault_end else NOMINAL_FREQUENCY_HZ
+        return fault_frequency_hz if FAULT_START <= t < fault_end else nominal_hz()
 
     t_end = fault_end + max(1.0, fault_duration_s * 0.1)
     rows, logic = _run(c, lambda t: 1.0, f_of_t, t_end)
