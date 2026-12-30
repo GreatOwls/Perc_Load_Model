@@ -145,6 +145,8 @@ The app bar at the top of the window switches between:
 
 ## Install
 
+New to uv or PowerShell? Follow the step-by-step [installation guide](installation_guide.md).
+
 **Windows portable ZIP.** Download it from the
 [Releases](https://github.com/GreatOwls/Perc_Load_Model/releases) page, extract it
 to a folder you keep, and run **Create Desktop Shortcut.cmd** once. It is the

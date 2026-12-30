@@ -46,6 +46,7 @@ generic tiers, the CLOD composition) are regenerated from the app's own data by
 
 | Document | What is in it |
 |---|---|
+| [installation_guide.md](../installation_guide.md) | Installing the app on Windows with PowerShell and uv, step by step. |
 | [CHANGELOG.md](../CHANGELOG.md) | Release notes. |
 | [CONTRIBUTING.md](../CONTRIBUTING.md) | How to set up, test and contribute. |
 | [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) | Licenses of bundled components (shown in the app's About page). |
