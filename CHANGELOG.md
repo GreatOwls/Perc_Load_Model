@@ -14,7 +14,10 @@ build.
 - **Washouts and lead-lags of the DLL models work in PowerFactory** (`KWASHA`, `TWASHA`, `KWASHQ`, `TWASHQ`, `TA`, `TB`,
   and `TAQ`, `TBQ` in PERC2 DLL). They stay off by default.
 - **The DSL models are block diagrams.** All four models and their composite frame open as a diagram in PowerFactory
-  (**Diagrams > Show Diagram**) instead of only as a list of equations. Their results are unchanged.
+  (**Diagrams > Show Diagram**) instead of only as a list of equations. They look like the usual PERC block diagrams,
+  with transfer functions, sums, products, limiters and numbered states as symbols. Their results are unchanged.
+- **A power measurement sets the load's size in PowerFactory.** Each PERC load has a PQ measurement (`StaPqmea`) at its
+  connection. The model reads its MW and Mvar once at the start, as `MWinit` and `Mvarinit`.
 
 ## 1.3.0 - 2026-12-29
 

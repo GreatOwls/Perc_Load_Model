@@ -92,6 +92,8 @@ perc-studio/
 │   │   ├── dyr.py               # block params and the assembled .dyr file
 │   │   ├── pfd.py               # the PowerFactory .pfd: PERC and CLOD blocks, written by PowerFactory itself
 │   │   ├── pfd_models.py        # the four PERC models as PowerFactory DSL text
+│   │   ├── pfd_diagram.py       # that text cut into blocks, and their places on the diagram's page
+│   │   ├── pfd_symbols.py       # the fractions, icons and colours drawn in those blocks
 │   │   ├── pfd_variables.py     # unit, name and explanation of every variable in those models
 │   │   └── report.py            # the HTML review report
 │   ├── presets/
@@ -263,6 +265,9 @@ and what the response pages share is `preview/style.py` and `preview/frame.py`.
     process drives the installed PowerFactory 2025 SP4 through its Python
     module. `pfd_models.py` holds each PERC model as DSL text, which restates
     that model's `simulation.py` in `load_models/`: change both together.
+    Its header lines cut it into the blocks of the model's diagram:
+    `pfd_diagram.py` finds their places and lines, `pfd_symbols.py` draws their
+    symbols, and neither needs PowerFactory.
     `pfd_variables.py` describes every variable of that text; a test fails when
     one is missing. The project also gets a template of the loads. PowerFactory
     does not let a script create a template's diagram, so the template starts as

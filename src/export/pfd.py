@@ -1,7 +1,7 @@
 """The PowerFactory .pfd export: PERC and cooling motor blocks, in a small project PowerFactory itself writes.
 
 A .pfd is PowerFactory's own closed format, so this drives an installed PowerFactory in the background: it builds a
-temporary project (source, bus, and per PERC block a load, a voltage measurement and its DSL model from
+temporary project (source, bus, and per PERC block a load, a voltage and a power measurement and its DSL model from
 `pfd_models.py`, as a block diagram), exports it, and deletes it. The cooling motors (PSS/E CLOD) become two
 PowerFactory motors and a static load. The project's library also gets all of it but the source as a template, for use
 in other projects.
@@ -18,8 +18,9 @@ from concurrent.futures import Future, ProcessPoolExecutor, ThreadPoolExecutor
 
 from app.build_info import __version__
 from export.dyr import block_model_id, get_clod_params, get_it_params, get_vfd_params
-from export.pfd_diagram import BOX, LABEL, PAGES, Block, layout, split
+from export.pfd_diagram import LABEL, PAGES, RIGHT, ROUND, Block, layout, split
 from export.pfd_models import DSL_INPUTS, DSL_MODELS, DSL_OUTPUTS
+from export.pfd_symbols import HEADING, drawing
 from export.pfd_variables import description_page, vardef_lines
 from load_models.clod.cons import check_clod_shares
 
@@ -247,38 +248,57 @@ def _build_dsl_type(app, folder, model_id):
         sAddEquat=vardef_lines(model_id, model) + general, desc=description_page(model_id, model))
     macros, references = _create(dsl_type, "IntFolder", "Used Macros"), {}
     for order, block in enumerate(blocks):
+        if block.round:
+            sides = block.sides[:len(block.inputs)]
+            references[block.name] = (
+                _create(dsl_type, "BlkSum", block.name, **{f"iInput{side}": 0 if side in sides else 2 for side in range(4)})
+                if block.symbol.startswith("Σ") else _create(dsl_type, "BlkMul", block.name))
+            continue
         texts = {"sParams": [",".join(block.params)], "sStates": [",".join(block.states)],
                  "sIntern": [",".join(block.internals)]}
         macro = _create(macros, "BlkDef", block.name, isMacro=1, sInput=[",".join(block.inputs)],
                         sOutput=[",".join(block.outputs)], sAddEquat=block.lines, **texts)
         references[block.name] = _create(dsl_type, "BlkRef", block.name, typ_id=macro, order=order, **texts)
-    _connect(app, dsl_type, blocks, references)
+    plan = layout(blocks, HEADING)
+    _connect(app, dsl_type, blocks, references, plan, drawing(model_id, model, blocks, plan))
     if dsl_type.Check() == 1:
         raise RuntimeError(f"PowerFactory rejected the {model.name} model equations.")
     return dsl_type
 
 
 def _build_frame(app, folder):
-    """The composite model frame: the voltage measurement feeds the DSL model, which controls the load."""
-    frame = _create(folder, "BlkDef", "PERC Frame", sTitle="voltage measurement, DSL model and load",
+    """The composite model frame: the measurements feed the DSL model, which controls the load."""
+    frame = _create(folder, "BlkDef", "PERC Frame", sTitle="voltage and power measurement, DSL model and load",
                     level=0)  # as in PowerFactory's own frames: at a higher level its check looks for equations
-    blocks = [Block("Voltage", 1, 1, outputs=list(DSL_INPUTS)),
+    blocks = [Block("Voltage", 1, 1, outputs=list(DSL_INPUTS[:2])),
+              Block("Power", 1, 2, outputs=list(DSL_INPUTS[2:])),
               Block("PERC", 2, 1, inputs=list(DSL_INPUTS), outputs=list(DSL_OUTPUTS)),
               Block("Load", 3, 1, inputs=list(DSL_OUTPUTS))]
-    more = {"Voltage": {"filtmod": "StaVmea*"}, "PERC": {"filtmod": "ElmDsl*"},
+    more = {"Voltage": {"filtmod": "StaVmea*"}, "Power": {"filtmod": "StaPqmea*"}, "PERC": {"filtmod": "ElmDsl*"},
             "Load": {"filtmod": "ElmLod*", "isLocal": 0, "isMain": 1}}
     slots = {b.name: _create(frame, "BlkSlot", b.name, order=i, sInput=[",".join(b.inputs)], sOutput=[",".join(b.outputs)],
                              **more[b.name]) for i, b in enumerate(blocks)}
-    _connect(app, frame, blocks, slots, shape="QSlot", text_format="blockslot")
+    _connect(app, frame, blocks, slots, layout(blocks))
     return frame
 
 
-def _connect(app, owner, blocks, elements, shape="QBlock", text_format="block"):
-    """Make the signals between `owner`'s blocks (or slots), and draw its diagram."""
-    plan, elements = layout(blocks), {None: owner, **elements}
-    formats = {name: app.GetGlobalLibrary().SearchObject(TEXT_FORMATS.format(name)) for name in (text_format, "Label", "dfblk")}
+def _connect(app, owner, blocks, elements, plan, annotations=()):
+    """Make the signals between `owner`'s blocks (or, without annotations, its slots), and draw its diagram."""
+    elements, by_name = {None: owner, **elements}, {b.name: b for b in blocks}
+    shape, text_format = ("QBlock", "block") if annotations else ("QSlot", "blockslot")
+    formats = {name: app.GetGlobalLibrary().SearchObject(TEXT_FORMATS.format(name))
+               for name in (text_format, "Label", "dfblk", "lmax_")}
     graphic = _create(owner, "IntGrfnet", owner.loc_name, sSymFile="BlkSyms.dig", iType=1, pDataFolder=owner)
     _create(_create(graphic, "IntFolder", "Settings"), "SetGrfpage", "Format", aDrwFrm=plan.page, iDrwFrm=1)
+    if annotations:
+        _create(_create(graphic, "IntFolder", "Layers"), "IntGrflayer", "Symbols", layerType=2, layerId=100, iVis=1,
+                annotationElementsStr=[part for element in annotations for part in ("$G", element, "/E")])
+
+    def end_of(name, pin, side):
+        """The element a signal starts or ends at, with PowerFactory's numbers for its side and pin."""
+        if name and by_name[name].round:
+            return elements[name], 0, by_name[name].sides[pin] if side == 1 else RIGHT
+        return elements[name], side if name else 3 - side, pin
 
     def symbol(name, kind, x, y, element=None, wide=1.0, high=1.0, **more):
         return _create(graphic, "IntGrf", name, sSymNam=kind, pDataObj=element, rCenterX=x, rCenterY=y, rSizeX=wide,
@@ -290,34 +310,44 @@ def _connect(app, owner, blocks, elements, shape="QBlock", text_format="block"):
             "iVerAlignPar": 1, "iOrient": 1, "zlvl": 1, **more})
 
     middle_x, middle_y = (size / 2 for size in PAGES[plan.page])
-    wide, high, border = middle_x / 140, middle_y / 100, []  # PowerFactory stretches the border to the page anyway
+    # PowerFactory stretches the border to the page, 0.15 mm inside it.
+    wide, high, border = (middle_x - 0.15) / 140, (middle_y - 0.15) / 100, []
     for signal, lines in plan.lines.items():
         for i, ((start, pin_from), (end, pin_to), points) in enumerate(lines):
-            element = _create(owner, "BlkSig", f"{signal}({i})" if i else signal,
-                              pnodfrom=elements[start], iconfrom=2 if start else 1, inodfrom=pin_from,
-                              pnodto=elements[end], iconto=1 if end else 2, inodto=pin_to)
+            (origin, side_from, nr_from), (goal, side_to, nr_to) = end_of(start, pin_from, 2), end_of(end, pin_to, 1)
+            element = _create(owner, "BlkSig", f"{signal}({i})" if i else signal, pnodfrom=origin, iconfrom=side_from,
+                              inodfrom=nr_from, pnodto=goal, iconto=side_to, inodto=nr_to)
             if start is None and i == 0:
                 border.append(f"CONPOINT,2,{pin_from},3,-140.000,{(points[0][1] - middle_y) / high:.3f}")
             if end is None:
                 border.append(f"CONPOINT,1,{pin_to},9,140.000,{(points[-1][1] - middle_y) / high:.3f}")
-            at = (points[-1][0] - LABEL * 0.7, points[-1][1])  # the signal's name goes there: no other line crosses it
+            # The signal's name goes before the last corner or the end, where no other line crosses it.
+            turn = -2 if points[-1][0] == points[-2][0] else -1
+            at = (points[turn][0] - LABEL * (0.7 if end else 1), points[turn][1])
             line = symbol(element.loc_name, "Connector", *at, element, iLevel=10, iRot=90, iOrtho=1)
-            for name, nr, way in (("GCO_1", -1, [at, *points[-2::-1]]), ("GCO_2", 1, [at, points[-1]])):
+            for name, nr, way in (("GCO_1", -1, [at, *points[turn - 1::-1]]), ("GCO_2", 1, [at, *points[turn:]])):
                 _create(line, "IntGrfcon", name, iDatConNr=nr, iLinSt=1, points=[list(point) for point in way])
             text(line, "lnam_Connector", "Label", 12, do_rot=3, glvl=2, center_x=-2.0, iKeepPos=1, rotate=math.pi / 2)
     for i, (x, y) in enumerate(plan.dots):
         symbol(f"Branch {i + 1}", "__CROSSPOINT__", x, y, iLevel=10)
     whole = symbol("Border", "ThisBlock", middle_x, middle_y, owner, wide, high, sAttr=border, iOrtho=1)
-    text(whole, "dfblkThisBlock", "dfblk", 40, ifont=5, do_rot=1, glvl=2, center_x=5.0, center_y=-10.0, iBoxRefPt=5,
-         iParRefPt=4, iOrient=5, iVerAlignPar=2)
+    if not annotations:  # they have a title of their own
+        text(whole, "dfblkThisBlock", "dfblk", 40, ifont=5, do_rot=1, glvl=2, center_x=5.0, center_y=-10.0, iBoxRefPt=5,
+             iParRefPt=4, iOrient=5, iVerAlignPar=2)
     for block in blocks:
-        x, y, height = plan.boxes[block.name]
+        x, y, width, height = plan.boxes[block.name]
+        if block.round:
+            circle = symbol(block.name, "SumPoint", x, y, elements[block.name], ROUND / 5, ROUND / 5, iOrtho=1)
+            for side in range(1, 5):  # their numbers would stand on the Σ
+                text(circle, f"num{side}SumPoint", "lmax_", 1, ifont=1, glvl=1)
+            continue
         high = height / 20
         pins = [f"CONPOINT,{end.format(i)},{(pin - y) / high:.3f}"
                 for end, ys in zip(("2,{},3,-10.000", "1,{},9,10.000"), plan.pins[block.name], strict=True)
-                for i, pin in enumerate(ys)]
-        box = symbol(block.name, shape, x, y, elements[block.name], BOX / 20, high, sAttr=pins, iOrtho=1)
-        text(box, f"block{shape}", text_format, 24, iLines=3, do_rot=1, glvl=4)
+                for i, (_x, pin) in enumerate(ys)]
+        box = symbol(block.name, shape, x, y, elements[block.name], width / 20, high, sAttr=pins, iOrtho=1)
+        # The format for upper limits, which no block has, hides the name where a symbol says it all.
+        text(box, f"block{shape}", "lmax_" if block.symbol else text_format, 24, iLines=3, do_rot=1, glvl=4)
 
 
 def build_project(app, project, blocks):
@@ -345,12 +375,13 @@ def build_project(app, project, blocks):
                        bus1=_create(bus, "StaCubic", name))
         plant = _create(grid, "ElmComp", f"{name} model", typ_id=frame)
         voltage = _create(plant, "StaVmea", "Voltage", pbusbar=bus)
+        power = _create(plant, "StaPqmea", "Power", pcubic=load.bus1, i_mode=0, i_orient=0)  # MW and Mvar into the load
         dsl = _create(plant, "ElmDsl", "PERC", typ_id=types[block["model_id"]], **block["params"])
         for param, value in block["params"].items():
             stored = dsl.GetAttribute(param)
             if abs(stored - value) > 1e-6 * max(1.0, abs(value)):  # PowerFactory stores single precision
                 raise RuntimeError(f"PowerFactory stored {param} = {stored} instead of {value}.")
-        by_slot = {"Voltage": voltage, "PERC": dsl, "Load": load}
+        by_slot = {"Voltage": voltage, "Power": power, "PERC": dsl, "Load": load}
         plant.pelm = [by_slot[slot.loc_name] for slot in plant.pblk]
 
     template = _build_template(app, grid)  # before the source, which belongs to this test network only

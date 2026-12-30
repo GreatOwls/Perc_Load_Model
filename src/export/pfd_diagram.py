@@ -13,11 +13,15 @@ from itertools import pairwise
 
 from export.pfd_models import DSL_INPUTS, DSL_OUTPUTS, DslModel
 
-START_VALUES = "Initial values"
 # In mm: the width of a block, the distance between its signals (PowerFactory's grid, so lines stay straight) and to its
-# top and bottom, the distance between lines beside it, room for a signal's name, and the free edge of the page.
-BOX, PIN, RIM, TRACK, LABEL, EDGE = 40.0, 5.0, 7.5, 4.0, 14.0, 10.0
+# top and bottom, the distance between lines beside it, room for a signal's name, and the free edge of the page. ROUND is
+# the diameter of a sum or product.
+BOX, PIN, RIM, TRACK, LABEL, EDGE, ROUND = 35.0, 5.0, 7.5, 3.0, 12.0, 8.0, 10.0
+# The numbers PowerFactory gives to the sides of a sum or product.
+LEFT, BOTTOM, RIGHT, TOP = range(4)
+# No larger page: PowerFactory loses the points of a line that lie beyond 1000 mm.
 PAGES = {"A4": (297.0, 210.0), "A3": (420.0, 297.0), "A2": (594.0, 420.0), "A1": (841.0, 594.0)}
+ICONS = {"limiter": 26.0, "deadband": 26.0, "switch": BOX}  # their widths
 
 
 @dataclass
@@ -25,6 +29,8 @@ class Block:
     name: str
     column: int
     row: int
+    symbol: str = ""  # what `pfd_symbols.py` draws in it; without one it shows its name
+    colour: str = ""
     lines: list[str] = field(default_factory=list)
     inputs: list[str] = field(default_factory=list)
     outputs: list[str] = field(default_factory=list)
@@ -32,16 +38,37 @@ class Block:
     states: list[str] = field(default_factory=list)
     internals: list[str] = field(default_factory=list)
 
+    @property
+    def round(self) -> bool:
+        """A sum or product: PowerFactory's own element, with one equation."""
+        return self.symbol[:1] in ("Σ", "×", "π")
+
+    @property
+    def sides(self) -> list[int]:
+        """Where the inputs of a sum or product enter it, in the order of its equation."""
+        return [LEFT, BOTTOM] if self.symbol.endswith("below") else [LEFT, TOP, BOTTOM]
+
+    @property
+    def width(self) -> float:
+        if self.round:
+            return ROUND
+        if not self.symbol:
+            return BOX
+        text = max(20.0, 6 + 2.2 * max(map(len, self.symbol.split(" / "))))
+        return ICONS.get(self.symbol.split()[0], min(BOX, text))
+
 
 def split(model: DslModel) -> tuple[list[str], list[Block]]:
     """(the lines that belong to the whole model, its blocks with their signals)."""
     general, blocks, target = [], {}, None
     for line in model.equations.splitlines():
         if line.startswith("# "):
-            name, _, place = line[2:].partition(" | ")
-            block = blocks.setdefault(name, Block(name, *map(int, place.split())))
+            name, *more = (part.strip() for part in line[2:].split("|"))
+            if more:
+                blocks[name] = Block(name, *map(int, more[0].split()), *more[1:])
+            block = blocks[name]
             target = block.lines
-        elif line.startswith("inc(") or target is None:
+        elif target is None or (line.startswith("inc(") and line.split(" = ")[1] not in DSL_INPUTS):
             target = general
             target.append(line)
         else:
@@ -52,18 +79,11 @@ def split(model: DslModel) -> tuple[list[str], list[Block]]:
     code = {b.name: "\n".join(line for line in b.lines if not line.startswith("!")) for b in blocks}
     used = {b.name: list(dict.fromkeys(re.findall(r"[A-Za-z_]\w*", code[b.name]))) for b in blocks}
     made = {b.name: re.findall(r"^(\w+)\.? *=", code[b.name], re.MULTILINE) for b in blocks}
-    all_made = {name for names in made.values() for name in names}
-    # Only the inc() lines set these, so they keep their first value.
-    constants = [n for n in model.internals if n not in all_made and any(n in names for names in used.values())]
-    if constants:
-        row = max(b.row for b in blocks) + 1
-        start = Block(START_VALUES, 2, row, ["! From the load flow: the model's own Equations page sets them (inc)."])
-        blocks.append(start)
-        used[start.name], made[start.name] = [], constants
     source = {name: b for b in blocks for name in made[b.name] if name not in model.states}
     for b in blocks:
         signals = [n for n in used[b.name] if n in DSL_INPUTS or (n in source and source[n] is not b)]
-        b.inputs = sorted(signals, key=lambda n: (0, 0) if n in DSL_INPUTS else (source[n].row, source[n].column))
+        b.inputs = signals if b.round else sorted(
+            signals, key=lambda n: (0, 0) if n in DSL_INPUTS else (source[n].row, source[n].column))
         elsewhere = {n for other in blocks if other is not b for n in used[other.name]}
         b.outputs = [n for n in dict.fromkeys(made[b.name]) if n in source and (n in elsewhere or n in DSL_OUTPUTS)]
         b.params = [n for n in used[b.name] if n in model.params]
@@ -77,50 +97,80 @@ class Layout:
     """In mm from the lower left corner of the page."""
 
     page: str
-    boxes: dict[str, tuple[float, float, float]]  # block: (centre x, centre y, height)
-    pins: dict[str, tuple[list[float], list[float]]]  # block: (y of each input, y of each output)
+    top: float  # of the blocks and lines; the heading is above it
+    boxes: dict[str, tuple[float, float, float, float]]  # block: (centre x, centre y, width, height)
+    pins: dict[str, tuple[list[tuple], list[tuple]]]  # block: (place of each input, place of each output)
     # signal: a line to each place it goes to, as ((block, pin), (block, pin), points). Block None is the border of
     # the page, where the model's inputs and outputs are.
     lines: dict[str, list[tuple[tuple, tuple, list[tuple[float, float]]]]]
     dots: list[tuple[float, float]]  # where the lines of one signal part
 
 
-def layout(blocks: list[Block]) -> Layout:
-    """Blocks stand in columns and rows. A line leaves a block on the right, runs up or down on a track of its own in the
-    gap between two columns and enters a block on the left; to a block further on it takes a lane between two rows."""
+def layout(blocks: list[Block], heading: float = 0.0) -> Layout:
+    """Blocks stand in columns and rows, with `heading` mm free above them. A line leaves a block on the right, runs up or
+    down on a track of its own in the gap between two columns and enters a block on the left; to a block further on it
+    takes a lane between two rows. Sums and products also have inputs at their top and bottom."""
     rows, last = sorted({b.row for b in blocks}), max(b.column for b in blocks)
-    source, sinks = {}, {}
-    for b in blocks:
-        source.update({signal: (b, i) for i, signal in enumerate(b.outputs)})
+    source = {signal: (b, i) for b in blocks for i, signal in enumerate(b.outputs)}
+    sinks = {}
     for b in blocks:
         for i, signal in enumerate(b.inputs):
             sinks.setdefault(signal, []).append((b, i))
 
-    # How far each input and output is below the line its row stands on. What comes from the left neighbour runs straight.
-    below = {}
-    for b in blocks:
-        straight = [i for i, signal in enumerate(b.inputs) if signal in source and source[signal][0].row == b.row
-                    and source[signal][0].column == b.column - 1]
-        level = (straight[0] if straight else (len(b.inputs) - 1) // 2, (len(b.outputs) - 1) // 2)
-        below[b.name] = [[(i - at) * PIN for i in range(len(names))]
-                         for at, names in zip(level, (b.inputs, b.outputs), strict=True)]
-    extent = {name: (min(ins + outs) - RIM, max(ins + outs) + RIM) for name, (ins, outs) in below.items()}
+    # The model's inputs come in at the border, in the row of a block that uses them: one in the first column if there is.
+    entering = {signal: min(ends, key=lambda end: end[0].column > 1) for signal, ends in sinks.items() if signal not in source}
 
     def start_column(signal):
         return source[signal][0].column if signal in source else 0
 
-    # A lane for every signal with a sink that is not in the next column, in the gap above or below its own row.
-    lanes = {i: [] for i in range(len(rows) + 1)}
+    def start_row(signal):
+        return (source if signal in source else entering)[signal][0].row
+
+    def free(signal, row, column):
+        """Whether the signal starts in this row with nothing between it and the column."""
+        return (signal in source or signal in entering) and start_row(signal) == row and start_column(signal) < column and not [
+            b for b in blocks if b.row == row and start_column(signal) < b.column < column]
+
+    # How far each input and output is below the line its row stands on. What comes from the left neighbour runs straight.
+    below = {}
+    for b in blocks:
+        straight = [i for i, signal in enumerate(b.inputs) if free(signal, b.row, b.column)]
+        level = (straight[0] if straight else (len(b.inputs) - 1) // 2, (len(b.outputs) - 1) // 2)
+        below[b.name] = [[(i - at) * PIN for i in range(len(names))]
+                         for at, names in zip(level, (b.inputs, b.outputs), strict=True)]
+        if b.round:
+            below[b.name] = [[{LEFT: 0.0, TOP: -ROUND / 2, BOTTOM: ROUND / 2}[side] for side in b.sides[:len(b.inputs)]], [0.0]]
+    extent = {b.name: (-ROUND / 2, ROUND / 2) if b.round else (
+        min(map(min, filter(None, below[b.name]))) - RIM, max(map(max, filter(None, below[b.name]))) + RIM) for b in blocks}
+
+    # The way of each line: "track" (to the next column), "straight" (along its row), "corner" (along its row to the
+    # middle of a sum in the row above or below), or the number of the gap between rows in which it has a lane.
+    way = {}
     for signal, ends in sinks.items():
-        far = [b for b, _pin in ends if b.column != start_column(signal) + 1]
-        if far:
-            own = rows.index((source[signal][0] if signal in source else ends[0][0]).row)
-            lanes[own + (sum(rows.index(b.row) - own for b in far) > 0)].append(signal)
+        lanes_of = [(b, i) for b, i in ends if not b.round or b.sides[i] == LEFT]
+        far = [b for b, i in lanes_of if b.column != start_column(signal) + 1 and not free(signal, b.row, b.column)]
+        own = rows.index(start_row(signal))
+        lane = own + (sum(rows.index(b.row) - own for b in far) > 0)
+        for b, i in ends:
+            if (b, i) in lanes_of:
+                way[signal, b.name] = lane if b in far else "straight" if b.column > start_column(signal) + 1 else "track"
+                continue
+            at, step = rows.index(b.row), -1 if b.sides[i] == TOP else 1
+            beside = rows[at + step] if 0 <= at + step < len(rows) else None
+            corner = start_column(signal) < b.column and free(signal, beside, b.column + 1)
+            way[signal, b.name] = "corner" if corner else at + (step > 0)
+    lanes = {i: {} for i in range(len(rows) + 1)}
+    for signal, ends in sinks.items():
+        for b, i in ends:
+            if isinstance(gap := way[signal, b.name], int):
+                # A lane to the bottom of a sum lies above the others, one to the top below them: they do not touch.
+                side = b.sides[i] if b.round else LEFT
+                lanes[gap].setdefault(signal, []).append({BOTTOM: -1, TOP: 1}.get(side, 0))
     y, row_y, lane_y = 0.0, {}, {}
     for i in range(len(rows) + 1):
-        for signal in lanes[i]:
+        for signal in sorted(lanes[i], key=lambda signal: sum(lanes[i][signal])):
             y += PIN
-            lane_y[signal] = y
+            lane_y[signal, i] = y
         y += PIN
         if i < len(rows):
             in_row = [extent[b.name] for b in blocks if b.row == rows[i]]
@@ -128,31 +178,34 @@ def layout(blocks: list[Block]) -> Layout:
             y = math.ceil((row_y[rows[i]] + max(bottom for _top, bottom in in_row)) / PIN) * PIN
     end_y = {(signal, b.name): row_y[b.row] + below[b.name][0][i] for signal, ends in sinks.items() for b, i in ends}
     start_y = {signal: row_y[b.row] + below[b.name][1][i] for signal, (b, i) in source.items()}
-    entering = [signal for signal in DSL_INPUTS if signal in sinks and signal not in source]
-    for signal in entering:
-        start_y[signal] = next(end_y[signal, b.name] for b, _pin in sinks[signal] if b.column == 1)
+    start_y |= {signal: end_y[signal, b.name] for signal, (b, _pin) in entering.items()}
 
     # The signals that need a track in each gap, in an order that keeps lines of different signals apart.
     tracks = {column: [] for column in range(last + 1)}
     for signal, ends in sinks.items():
-        here = start_column(signal)
-        gaps = {b.column - 1 for b, _pin in ends}
-        if gaps != {here} or any(end_y[signal, b.name] != start_y[signal] for b, _pin in ends):
-            for gap in gaps | {here}:
-                tracks[gap].append(signal)
+        here, gaps = start_column(signal), set()
+        for b, i in ends:
+            route = way[signal, b.name]
+            if isinstance(route, int):
+                gaps |= {here} if b.round and b.sides[i] != LEFT else {here, b.column - 1}
+            elif route == "track" and end_y[signal, b.name] != start_y[signal]:
+                gaps.add(here)
+        for gap in gaps:
+            tracks[gap].append(signal)
     for gap, signals in tracks.items():
         left = {start_y[s]: s for s in signals if start_column(s) == gap}
-        right = {end_y[s, b.name]: s for s in signals for b, _pin in sinks[s] if b.column == gap + 1}
+        right = {end_y[s, b.name]: s for s in signals for b, i in sinks[s]
+                 if b.column == gap + 1 and not (b.round and b.sides[i] != LEFT)}
         before = {s: {left[y] for y in left if right.get(y) == s and left[y] != s} for s in signals}
         ordered = []
         while waiting := [s for s in signals if s not in ordered]:
-            free = [s for s in waiting if before[s] <= set(ordered)]
-            if not free:
+            ready = [s for s in waiting if before[s] <= set(ordered)]
+            if not ready:
                 raise ValueError(f"The lines {waiting} between columns {gap} and {gap + 1} cannot be kept apart.")
-            ordered.append(free[0])
+            ordered.append(ready[0])
         tracks[gap] = ordered
 
-    x, column_x, track_x = EDGE, {}, {}  # column_x: the left side of the column
+    x, middle, track_x = EDGE, {}, {}  # middle: the centre of the column
     for gap in range(last + 1):
         x += PIN
         for signal in tracks[gap]:
@@ -160,10 +213,13 @@ def layout(blocks: list[Block]) -> Layout:
             x += TRACK
         x += LABEL
         if gap < last:
-            column_x[gap + 1] = x
-            x += BOX
-    page, (width, depth) = next((p, size) for p, size in PAGES.items() if x + EDGE <= size[0] and y + 2 * EDGE <= size[1])
-    right, top = (width - x - EDGE) / 2, round((depth + y) / 2 / PIN) * PIN  # puts the drawing in the middle of the page
+            wide = max(b.width for b in blocks if b.column == gap + 1)
+            middle[gap + 1] = x + wide / 2
+            x += wide
+    page, (width, depth) = next((p, size) for p, size in PAGES.items()
+                                if x + EDGE <= size[0] and y + heading + 2 * EDGE <= size[1])
+    # This puts the drawing in the middle of the page.
+    right, top = (width - x - EDGE) / 2, round((depth + y - heading) / 2 / PIN) * PIN
 
     def on_page(points):
         placed = [(px + right, top - py) for px, py in points]
@@ -173,28 +229,34 @@ def layout(blocks: list[Block]) -> Layout:
     for signal, ends in sinks.items():
         here, y0 = start_column(signal), start_y[signal]
         origin = (source[signal][0].name, source[signal][1]) if signal in source else (None, DSL_INPUTS.index(signal))
-        x0 = column_x[here] + BOX if here else -right
+        x0 = middle[here] + source[signal][0].width / 2 if here else -right
         for b, i in ends:
-            y1, gap = end_y[signal, b.name], b.column - 1
+            y1, gap, route = end_y[signal, b.name], b.column - 1, way[signal, b.name]
+            x1 = middle[b.column] - (b.width / 2 if not b.round or b.sides[i] == LEFT else 0)
             points = [(x0, y0)]
-            if (signal, here) in track_x:
-                points.append((track_x[signal, here], y0))
-                if gap != here:
-                    points += [(track_x[signal, here], lane_y[signal]), (track_x[signal, gap], lane_y[signal])]
-                points.append((track_x[signal, gap], y1))
-            points.append((column_x[b.column], y1))
+            if route == "corner":
+                points.append((x1, y0))
+            elif isinstance(route, int):
+                lane = lane_y[signal, route]
+                points += [(track_x[signal, here], y0), (track_x[signal, here], lane)]
+                points += [(x1, lane)] if b.round and b.sides[i] != LEFT else [
+                    (track_x[signal, gap], lane), (track_x[signal, gap], y1)]
+            elif y0 != y1:
+                points += [(track_x[signal, here], y0), (track_x[signal, here], y1)]
+            points.append((x1, y1))
             lines.setdefault(signal, []).append((origin, (b.name, i), on_page(points)))
     for i, signal in enumerate(DSL_OUTPUTS):
         if signal not in sinks:
             b, pin = source[signal]
-            ends = [(column_x[b.column] + BOX, start_y[signal]), (width - right, start_y[signal])]
+            ends = [(middle[b.column] + b.width / 2, start_y[signal]), (width - right, start_y[signal])]
             lines[signal] = [((b.name, pin), (None, i), on_page(ends))]
     boxes, pins = {}, {}
     for b in blocks:
-        (high, low), base = extent[b.name], top - row_y[b.row]
-        boxes[b.name] = (column_x[b.column] + BOX / 2 + right, base - (high + low) / 2, low - high)
-        pins[b.name] = tuple([base - offset for offset in offsets] for offsets in below[b.name])
-    return Layout(page, boxes, pins, lines, [dot for parts in lines.values() for dot in _dots(parts)])
+        (high, low), base, x = extent[b.name], top - row_y[b.row], middle[b.column] + right
+        boxes[b.name] = (x, base - (high + low) / 2, b.width, low - high)
+        pins[b.name] = tuple([(x + way * (0 if offset and b.round else b.width / 2), base - offset) for offset in offsets]
+                             for way, offsets in zip((-1, 1), below[b.name], strict=True))
+    return Layout(page, top, boxes, pins, lines, [dot for parts in lines.values() for dot in _dots(parts)])
 
 
 def _dots(parts):

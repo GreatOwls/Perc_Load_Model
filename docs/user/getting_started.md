@@ -134,7 +134,16 @@ and deletes it again. Close PowerFactory 2025 SP4 first if it is open.
 
 The project holds a voltage source, a bus and, for each PERC block, a load
 with its MW and Mvar and a composite model (`ElmComp`) that controls it. The
-cooling motors become up to three elements: large motors, small motors and one
+composite model has a voltage measurement (`StaVmea`) at the bus and a power
+measurement (`StaPqmea`) at the load.
+
+The PERC model reads the measured MW and Mvar once, when the simulation is
+initialised, as the size of the load before the event (`MWinit` and `Mvarinit`).
+To change the size, change the MW and Mvar of the load in PowerFactory and
+initialise again. Keep the measurement on the load's own connection: at a point
+that also feeds other loads, the size would be wrong.
+
+The cooling motors become up to three elements: large motors, small motors and one
 static load for the rest. Their size is the facility's MW times the **Motors**
 share, split by the **Motor composition** percentages.
 
@@ -162,19 +171,35 @@ Placing it adds the loads you exported, at their exported MW and Mvar.
 
 ### The block diagrams
 
-Each DSL model is a block diagram: voltage and frequency measurement, trips,
-reconnect and ramp at the top, the active and reactive power paths below. The
-composite model frame has a diagram too.
+Each DSL model is a block diagram drawn like the usual PERC1 and PERC2 block
+diagrams, with transfer functions, sums, products, limiters and the deadband as
+symbols. Trips, cease, reconnect and ramp are at the top, the active and
+reactive power paths below. The composite model frame has a diagram too.
+
+| In the diagram | Meaning |
+|---|---|
+| Green box or green text | Set at the start: `MWinit` and `Mvarinit` from the measured `p` and `q` |
+| Numbered blue circle | A state; the **States** list names them |
+| Orange text | The limits of a limiter |
+| **Fraction on** (grey) | The part of the load that is on: trips, reconnect and ramp |
+| **Current limit logic** (yellow) | PERC2 standard: shares `Imax` between active and reactive current |
+| **Network boundary** | From current to the MW and Mvar of the load |
 
 To open one, right-click the DSL model `PERC` (inside the load's composite
 model) or its type in **Library > Dynamic Models** and choose
-**Diagrams > Show Diagram**. Every block shows its name and first parameters;
-double-click it, then its type, to see its equations. Opened from the DSL model,
-the diagram also shows the signals' values once a simulation is initialised.
+**Diagrams > Show Diagram**. Double-click a block, then its type, to see its
+equations. Opened from the DSL model, the diagram also shows the signals' values
+once a simulation is initialised.
 
 The diagram is the model: PowerFactory builds the equations from it. Lines with
-a number, such as `u(1)` and `u(2)`, are branches of the same signal.
-**Initial values** holds what the load flow sets at the start.
+a number, such as `u(1)` and `u(2)`, are branches of the same signal. The
+symbols, colours and lists are on a drawing layer, **Symbols**, below the blocks:
+they do not change if you edit a block. The model's own equations hold the
+start values of its states.
+
+In the standard models, the Mvar that `QPratio` does not cover are a fixed shunt
+at the bus (`Qx`), where some published diagrams add a current (`Iqvextra`)
+before the ceasing. The shunt therefore stays on when the load ceases.
 
 ### What each variable means
 

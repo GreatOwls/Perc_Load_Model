@@ -9,9 +9,10 @@ import pytest
 from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox
 
 from export.pfd import clod_static_load, pfd_blocks
-from export.pfd_diagram import BOX, split
+from export.pfd_diagram import PAGES, split
 from export.pfd_diagram import layout as lay_out
 from export.pfd_models import DSL_INPUTS, DSL_MODELS, DSL_OUTPUTS
+from export.pfd_symbols import HEADING, drawing
 from export.pfd_variables import VARIABLES, vardef_lines
 from load_models import get_load_model
 
@@ -104,12 +105,20 @@ def test_the_diagram_holds_the_whole_model(model_id):
     written = [line for line in model.equations.splitlines() if not line.startswith("# ")]
     assert sorted(line for line in (*general, *drawn) if not line.startswith("!")) == sorted(
         line for line in written if not line.startswith("!"))
-    assert not [line for line in drawn if line.startswith("inc(")]
+    # The measured p and q only set the size of the load at the start: used later, the model would feed on itself.
+    assert [line for line in drawn if line.startswith("inc(")] == ["inc(P0) = p", "inc(Q0) = q"]
+    code = "\n".join(line for line in model.equations.splitlines() if not line.startswith(("!", "#")))
+    assert re.findall(r"^.*\b[pq]\b.*$", code, re.MULTILINE) == ["inc(P0) = p", "inc(Q0) = q"]
     outputs = [name for block in blocks for name in block.outputs]
     assert len(set(outputs)) == len(outputs) and set(DSL_OUTPUTS) <= set(outputs)
     for block in blocks:
         assert set(block.inputs) <= {*outputs, *DSL_INPUTS} and not set(block.inputs) & set(block.outputs), block.name
         assert block.inputs or block.outputs
+        if block.round:  # PowerFactory's own sum or product has no equations: the drawn signals are all it knows
+            [equation] = block.lines
+            operator = "+" if block.symbol.startswith("Σ") else "*"
+            assert equation == f"{block.outputs[0]} = {operator.join(block.inputs)}"
+            assert 2 <= len(block.inputs) <= len(block.sides) and not block.params
     assert sorted(name for block in blocks for name in block.states) == sorted(model.states)  # a state has one home
 
 
@@ -121,16 +130,38 @@ def test_the_diagram_is_readable(model_id):
               for piece in pairwise(points)]
     assert all(x0 == x1 or y0 == y1 for _signal, (x0, y0), (x1, y1) in pieces)
     for signal, (x0, y0), (x1, y1) in pieces:
-        for name, (x, y, height) in plan.boxes.items():  # no line runs through a block
-            assert (x1 <= x - BOX / 2 or x0 >= x + BOX / 2 or y1 <= y - height / 2 or y0 >= y + height / 2), (signal, name)
+        for name, (x, y, width, height) in plan.boxes.items():  # no line runs through a block
+            width -= 1e-6
+            assert (x1 <= x - width / 2 or x0 >= x + width / 2 or y1 <= y - height / 2 or y0 >= y + height / 2), (signal, name)
         for other, (a0, b0), (a1, b1) in pieces:  # lines of two signals may cross but not lie on each other
             if other != signal:
                 assert not (y0 == y1 == b0 == b1 and x0 < a1 and a0 < x1), (signal, other)
                 assert not (x0 == x1 == a0 == a1 and y0 < b1 and b0 < y1), (signal, other)
     for signal, lines in plan.lines.items():
         for (start, pin_from), (end, pin_to), points in lines:
-            assert start is None or points[0][1] == plan.pins[start][1][pin_from], signal
-            assert end is None or points[-1][1] == plan.pins[end][0][pin_to], signal
+            assert start is None or points[0] == pytest.approx(plan.pins[start][1][pin_from]), signal
+            assert end is None or points[-1] == pytest.approx(plan.pins[end][0][pin_to]), signal
+
+
+@pytest.mark.parametrize("model_id", list(DSL_MODELS))
+def test_the_symbols_are_drawn(model_id):
+    model = DSL_MODELS[model_id]
+    _general, blocks = split(model)
+    plan = lay_out(blocks, HEADING)
+    elements = drawing(model_id, model, blocks, plan)
+    wide, high = PAGES[plan.page]
+    for element in elements:
+        assert element.count("(") == element.count(")") and element.count("{") == element.count("}"), element
+        assert element.count('"') in (0, 4), element
+        if not element.startswith("Text"):
+            points = re.findall(r"\{(-?[\d.]+), (-?[\d.]+)\}", element)
+            assert points and all(0 <= float(x) <= wide and 0 <= float(y) <= high for x, y in points), element
+    texts = set(re.findall(r'textString = "([^"]*)"', "\n".join(elements)))
+    assert {"Σ", "×", "π", "MBase", *map(str, range(1, len(model.states) + 1))} <= texts
+    known = {*model.params, *model.states, *model.internals}
+    for block in blocks:  # a symbol names only what its block uses
+        names = set(re.findall(r"s?([A-Za-z]\w+)", block.symbol)) & known
+        assert names <= set(re.findall(r"\w+", " ".join(block.lines))), block.name
 
 
 @pytest.mark.parametrize("model_id", list(DSL_MODELS))

@@ -22,7 +22,7 @@ from load_models.perc2_standard.cons import CON_NAMES as PERC2_STANDARD_CONS
 from load_models.perc2_standard.cons import effective_ldfact
 from load_models.perc2_standard.cons import validate_cons as validate_perc2_standard
 
-DSL_INPUTS = ("u", "fe")
+DSL_INPUTS = ("u", "fe", "p", "q")  # the load's own p and q only set the size of the load at the start
 DSL_OUTPUTS = ("Pext", "Qext")
 
 
@@ -38,6 +38,9 @@ class DslModel:
     unused: tuple[str, ...] = ()  # PSS/E values without any effect: exported, but not in the equations
 
 
+# In the order of PSS/E's block diagrams, which number them.
+_STATES = ("xlp", "xlq", "xwp", "xwq", "xf", "xv", "xip", "xiq", "xr")
+
 # --- the two DLL models -------------------------------------------------------------------------------------------
 
 # The CONs the DSL model uses.
@@ -50,21 +53,20 @@ _DLL_PARAMS = (
     "VRPA", "TDRA", "RAMPA", "VRUPA", "TRUPA", "RAMPUA",
     "FUFTP1", "TUFTP1", "FUFRN1", "TUFRN1", "RUFRN1", "FOFTP1", "TOFTP1", "FOFRN1", "TOFRN1", "ROFRN1",
 )
-_DLL_STATES = ("xv", "xf", "xwp", "xlp", "xwq", "xip", "xiq", "xr")
 _DLL_INTERNALS = (
-    "P0", "Q0", "pref", "qref", "vm", "vf", "fm", "df", "droop", "off", "soff", "arm", "tuv", "tov", "tuf", "tof", "suv", "sov",
+    "P0", "Q0", "pref", "qref", "vm", "vf", "fm", "df", "dfe", "droop", "dp", "pini", "qini", "off", "soff", "arm", "tuv", "tov", "tuf", "tof", "suv", "sov",
     "suf", "sof", "vin", "fin", "ruv", "rov", "ruf", "rof", "rec", "srec", "recl", "luv", "lov", "luf", "ever",
-    "tramp", "stramp", "rampu", "rampo", "fracon", "wp", "wq", "ap", "aq", "yp", "yq", "ipo", "iqo", "ipl", "iql", "ipt",
-    "iqt", "ip", "iq",
+    "tramp", "stramp", "rampu", "rampo", "fracon", "wp", "wq", "ap", "aq", "yp", "pv", "qv", "ipo", "iqo", "ipl", "iql",
+    "ipt", "iqt", "ip", "iq", "ipmw", "iqmv",
 )
-# "# name | column row" starts a block of the model's diagram (or goes on with it); `pfd_diagram.py` draws them and
-# connects what one block works out to where another uses it. A state needs a name of its own to be passed on (vm = xv).
+# "# name | column row | symbol | colour" starts a block of the model's diagram, "# name" goes on with it.
+# `pfd_diagram.py` finds their places and connects what one block works out to where another uses it, `pfd_symbols.py`
+# draws the symbols: "a / b" is a fraction. The inputs of a sum or product enter it at its left, top and bottom in the
+# order of the equation ("below": left, bottom). A state needs a name of its own to be passed on (vm = xv).
 # PowerFactory reads at most 80 characters a line; "&" in column 1 continues the line above.
 _DLL_STAGES = """\
 ! Frequency CONs are in Hz on a 60 Hz base: fe = 1 pu is always 60 Hz here, so
 ! in a 50 Hz network 58 Hz acts at 48.33 Hz.
-inc(P0) = Pext
-inc(Q0) = Qext
 inc(xv) = u
 inc(xf) = fe*60
 inc(pref) = min(1, IPMAXA*u/LFM)/pow(u,NPA)
@@ -78,11 +80,11 @@ inc(xr) = 0
 inc(off) = 0
 inc(soff) = 0
 inc(rec) = 0
-# Voltage 1/(1+sT) | 1 1
+# Voltage filter | 1 1 | 1 / 1+sTVM
 xv. = (u-xv)/max(TVM,0.001)
 vm = xv
 vf = max(xv,0.001)
-# Frequency 1/(1+sT) | 1 3
+# Frequency filter | 1 3 | 60 / 1+sTFRQ
 xf. = (fe*60-xf)/max(TFRQ,0.001)
 fm = xf
 # Low voltage trip | 2 1
@@ -129,12 +131,12 @@ _PERC1_DLL_LOGIC = """\
 rampu = RAMPA
 rampo = RAMPUA
 tramp = stramp
-# Trip memory | 3 2
+# Trip memory
 off = soff
-# Reconnect timers | 4 2
+# Reconnect timers
 rec = srec
-# Q voltage exponent | 5 6
-yq = aq
+# Q voltage exponent | 7 9 | Vfilt^NQA
+qv = aq*pow(vf,NQA)
 """
 _PERC2_DLL_LOGIC = """\
 rampu = RAMPA*LFM
@@ -153,57 +155,75 @@ rmo = picdro_const(smo .and. mcin, TBLK+TDELY, 0)
 rec = select(soff, srec, rmu .or. rmo)
 lmu = flipflop(rmu .and. soff<0.5, srec .or. rmo)
 lmo = flipflop(rmo .and. soff<0.5, srec .or. rmu)
-# Q (1+sTa)/(1+sTb) | 4 6
+# Q lead-lag | 6 9 | 1+sTAQ / 1+sTBQ
 ! Off when TBQ is 0
 inc(xlq) = qref*LFM
 xlq. = select(TBQ>0, (aq-xlq)/max(TBQ,0.001), 0)
 yq = select(TBQ>0, xlq+TAQ/max(TBQ,0.001)*(aq-xlq), aq)
+# Q voltage exponent | 7 9 | Vfilt^NQA
+qv = yq*pow(vf,NQA)
 """
 _DLL_POWER = """\
-# Fraction on | 6 2
+# Fraction on | 6 2 | | grey
 ever = flipflop(off, 0)
 xr. = select(ever .and. off<0.5 .and. xr<1, 1/max(tramp,0.001), 0)
 reset(xr, off, 0)
 fracon = select(off, 1-FCEASE,
 & select(ever, 1-FCEASE+FCEASE*FRECON*min(xr,1), 1))
-# Deadband and droop | 2 5
+# Droop deadband | 2 5 | deadband -DBA, DBA
 df = fm-60
-droop = DROOPA/60*select(df>DBA, df-DBA, select(df<-DBA, df+DBA, 0))
-# P washout sK/(1+sT) | 2 6
+dfe = select(df>DBA, df-DBA, select(df<-DBA, df+DBA, 0))
+# Droop | 3 5 | DROOPA / 60
+droop = DROOPA/60*dfe
+# Droop in MW | 4 5 | × below
+dp = droop*pini
+# Initial MW | 3 6 | MWinit / MBase | green
+inc(P0) = p
+pini = pref*LFM
+# P washout | 4 7 | sKWASHA / 1+sTWASHA
 wp = select(TWASHA>0, KWASHA*(u-xwp)/max(TWASHA,0.001), 0)
 xwp. = select(TWASHA>0, (u-xwp)/max(TWASHA,0.001), 0)
-# Q washout sK/(1+sT) | 2 7
+# Q washout | 4 8 | sKWASHQ / 1+sTWASHQ
 wq = select(TWASHQ>0, KWASHQ*(u-xwq)/max(TWASHQ,0.001), 0)
 xwq. = select(TWASHQ>0, (u-xwq)/max(TWASHQ,0.001), 0)
-# P order | 3 5
-ap = pref*LFM*(1+droop)+wp
-# Q order | 3 6
-aq = qref*LFM+wq
-# P (1+sTa)/(1+sTb) | 4 5
+# Initial Mvar | 4 9 | Mvarinit / MBase | green
+inc(Q0) = q
+qini = qref*LFM
+# P order | 5 6 | Σ
+ap = pini+dp+wp
+# Q order | 5 9 | Σ
+aq = qini+wq
+# P lead-lag | 6 6 | 1+sTA / 1+sTB
 xlp. = select(TB>0, (ap-xlp)/max(TB,0.001), 0)
 yp = select(TB>0, xlp+TA/max(TB,0.001)*(ap-xlp), ap)
-# P voltage exponent | 5 5
-ipo = yp*pow(vf,NPA)/vf
-# Q voltage exponent | 5 6
-iqo = yq*pow(vf,NQA)/vf
-# P current limits | 6 5
+# P voltage exponent | 7 6 | Vfilt^NPA
+pv = yp*pow(vf,NPA)
+# P current | 8 6 | 1 / Vfilt
+ipo = pv/vf
+# Q current | 8 9 | 1 / Vfilt
+iqo = qv/vf
+# P current limits | 9 6 | limiter IPMINA, IPMAXA
 ipl = lim(ipo, IPMINA, IPMAXA)
-# Q current limits | 6 6
+# Q current limits | 9 9 | limiter IQMINA, IQMAXA
 iql = lim(iqo, IQMINA, IQMAXA)
-# P x fraction on | 7 5
-ipt = fracon*ipl
-# Q x fraction on | 7 6
-iqt = fracon*iql
-# P lag 1/(1+sT) | 8 5
+# P x fraction on | 10 6 | ×
+ipt = ipl*fracon
+# Q x fraction on | 10 9 | ×
+iqt = iql*fracon
+# P lag | 11 6 | 1 / 1+sTRA
 xip. = (ipt-xip)/max(TRA,0.001)
 ip = xip
-# Q lag 1/(1+sT) | 8 6
+# Q lag | 11 9 | 1 / 1+sTRA
 xiq. = (iqt-xiq)/max(TRA,0.001)
 iq = xiq
-# P in MW | 9 5
-Pext = P0*u*ip/LFM
-# Q in Mvar | 9 6
-Qext = P0*u*iq/LFM
+# P current in MW | 12 6 | MBase | green
+ipmw = P0*ip/LFM
+# Q current in Mvar | 12 9 | MBase | green
+iqmv = P0*iq/LFM
+# P in MW | 13 6 | π below
+Pext = ipmw*u
+# Q in Mvar | 13 9 | π
+Qext = iqmv*u
 """
 
 
@@ -215,16 +235,14 @@ def _prepare_perc2_dll(cons):
 
 # --- the two standard models --------------------------------------------------------------------------------------
 
-_STANDARD_STATES = ("xv", "xf", "xwp", "xlp", "xwq", "xlq", "xip", "xiq", "xr")
 _STANDARD_INTERNALS = (
-    "P0", "Q0", "V0", "Qx", "vm", "vf", "fm", "off", "rec", "recl", "ever", "hold", "rampt", "fracon", "dfe", "droop", "wp",
-    "wq", "ap", "aq", "yp", "yq", "ipi", "iqi", "ipo", "iqo", "iplo", "iphi", "iqlo", "iqhi", "ipt", "iqt", "ip", "iq",
+    "P0", "Q0", "V0", "Qx", "vm", "vf", "dw", "fm", "off", "rec", "recl", "ever", "hold", "rampt", "fracon", "dfe", "droop",
+    "pini", "qini", "wp", "wq", "ap", "aq", "yp", "yq", "pv", "qv", "ipi", "iqi", "ipo", "iqo", "ipt", "iqt", "ip", "iq",
+    "ipmw", "iqmv", "qpe", "qsh",
 )
 _STANDARD_START = """\
 ! Frequency settings are on a 60 Hz base: fe = 1 pu is always 60 Hz here, so in
 ! a 50 Hz network 58 Hz acts at 48.33 Hz.
-inc(P0) = Pext
-inc(Q0) = Qext
 inc(V0) = u
 inc(xv) = u
 inc(xf) = 0
@@ -237,7 +255,7 @@ inc(off) = 0
 inc(rec) = 0
 ! The part of the load's Mvar that QPratio does not cover is a fixed shunt
 inc(Qx) = Q0-P0*u*xiq/Ldfact
-# Voltage 1/(1+sT) | 1 1
+# Voltage filter | 1 1 | 1 / 1+sTv
 xv. = (u-xv)/max(Tv,0.001)
 vm = xv
 vf = max(xv,0.001)
@@ -245,9 +263,8 @@ vf = max(xv,0.001)
 _PERC1_STANDARD_LOGIC = """\
 inc(xip) = min(max(Ldfact/u, Ipmin), Ipmax)
 inc(xiq) = min(max(QPratio*Ldfact/u, Iqmin), Iqmax)
-# Frequency 1/(1+sT) | 1 3
-xf. = (fe-1-xf)/max(Tf,0.001)
-fm = xf
+# Frequency deviation | 1 4 | Δω = fe − 1 | blue
+dw = fe-1
 # Cease | 2 1
 ! Below Vcease for Tcease, then Tdelay runs out whatever the voltage does
 recl = lastvalue(rec)
@@ -259,14 +276,12 @@ off = flipflop(picdro_const(hold, Tdelay, 0), recl)
 ! Trecon starts above Vrecon and restarts after a dip below Vcease
 win = flipflop(off .and. vm>max(Vrecon,Vcease), vm<Vcease .or. off<0.5)
 rec = picdro_const(off .and. win, Trecon, 0)
-# Fraction on | 6 1
+# Fraction on | 4 1 | | grey
 rampt = Tramp
-# P current limits | 6 3
-iplo = Ipmin
-iphi = Ipmax
-# Q current limits | 6 4
-iqlo = Iqmin
-iqhi = Iqmax
+# P current limits | 9 5 | limiter Ipmin, Ipmax
+ipo = lim(ipi, Ipmin, Ipmax)
+# Q current limits | 9 8 | limiter Iqmin, Iqmax
+iqo = lim(iqi, Iqmin, Iqmax)
 """
 _PERC2_STANDARD_LOGIC = """\
 inc(lev) = 0
@@ -283,11 +298,9 @@ inc(xip) = min(max(Ldfact/u, max(Ipmin,-Imax)), min(Ipmax,Imax))
 inc(xiq) = min(max(QPratio*Ldfact/u,
 & max(Iqmin,-sqrt(max(Imax*Imax-xip*xip,0)))),
 & min(Iqmax,sqrt(max(Imax*Imax-xip*xip,0))))
-# Frequency 1/(1+sT) | 1 3
+# Frequency deviation | 1 4 | switch
 ! It holds at nominal while the voltage is below 0.7 pu
-xf. = (select(u<0.7, 0, fe-1)-xf)/max(Tf,0.001)
-fm = xf
-fhz = 60*(1+xf)
+dw = select(u<0.7, 0, fe-1)
 # Active checks | 1 2
 ! Cease level: 1 momentary, 2 long, 3 frequency. While ceased only the checks of
 ! a higher level run, and every check restarts with the reconnect ramp.
@@ -312,10 +325,11 @@ t2h = picdro_const(ah .and. vm>VHC1, TVHC1, 0)
 & .or. picdro_const(ah .and. vm>VHC2, TVHC2, 0)
 & .or. picdro_const(ah .and. vm>VHC3, TVHC1, 0)
 & .or. picdro_const(ah .and. vm>VHC4, TVHC4, 0)
-# Frequency | 2 3
+# Frequency | 3 3
+fhz = 60*(1+fm)
 t3 = picdro_const(a3 .and. FLflag>0.5 .and. fhz<FLC1, TFLC1, 0)
 & .or. picdro_const(a3 .and. FHflag>0.5 .and. fhz>FHC1, TFHC1, 0)
-# Cease delay | 3 1
+# Cease delay | 4 1
 ! A completed check waits out Tdelay; a higher level takes its place
 b3 = t3<0.5 .and. lastvalue(p3)<0.5
 b2l = b3 .and. lastvalue(p2h)<0.5
@@ -329,14 +343,14 @@ d3 = picdro_const(p3, Tdelay, 0)
 d2l = picdro_const(p2l, Tdelay, 0)
 d2h = picdro_const(p2h, Tdelay, 0)
 d1 = picdro_const(p1, Tdelay, 0)
-# Cease level | 4 1
+# Cease level | 5 1
 q3 = flipflop(d3, 0)
 q2l = flipflop(d2l .and. lastvalue(q2h)<0.5, recl)
 q2h = flipflop(d2h .and. q2l<0.5, recl)
 q1 = flipflop(d1, recl)
 lev = select(q3, 3, select(q2l .or. q2h, 2, select(q1, 1, 0)))
 off = lev>0.5
-# Reconnect | 5 1
+# Reconnect | 6 1
 ! Each level has its own delay and ramp; frequency never reconnects
 vlr = max(VLrecon,VLcease)
 vhr = min(VHrecon,VHcease)
@@ -348,66 +362,87 @@ rec = r1 .or. r2l .or. r2h
 k1 = flipflop(r1, r2l .or. r2h)
 k2l = flipflop(r2l, r1 .or. r2h)
 rampt = Ldfact*select(k1, Tramp, select(k2l, TLrampL, TLrampH))
-# Fraction on | 6 1
+# Fraction on | 7 1 | | grey
 hold = 0
-# P current limits | 6 3
+# Current limit logic | 8 6 | | yellow
 iplo = max(Ipmin,-Imax)
 iphi = min(Ipmax,Imax)
-# Q current limits | 6 4
 ! Active current has priority within Imax
 iqr = sqrt(max(Imax*Imax-ipo*ipo,0))
 iqlo = max(Iqmin,-iqr)
 iqhi = min(Iqmax,iqr)
+# P current limits | 9 5 | limiter iplo, iphi
+ipo = lim(ipi, iplo, iphi)
+# Q current limits | 9 8 | limiter iqlo, iqhi
+iqo = lim(iqi, iqlo, iqhi)
 """
 _STANDARD_POWER = """\
-# Fraction on | 6 1
+# Fraction on
 ever = flipflop(off, 0)
 xr. = select(ever .and. off<0.5 .and. hold<0.5 .and. xr<1,
 & 1/max(rampt,0.001), 0)
 reset(xr, off, 0)
 fracon = select(off, 1-fcease,
 & select(ever, 1-fcease+fcease*frecon*min(xr,1), 1))
-# Deadband and droop | 2 4
+# Frequency filter | 2 4 | 1 / 1+sTf
+xf. = (dw-xf)/max(Tf,0.001)
+fm = xf
+# Droop deadband | 3 4 | deadband dbfl, dbfh
 dfe = select(fm<dbfl, fm-dbfl, select(fm>dbfh, fm-dbfh, 0))
+# Droop | 4 4 | Kdroop
 droop = Kdroop*dfe
-# P washout sK/(1+sT) | 2 5
+# Initial MW | 4 5 | MWinit / MBase | green
+inc(P0) = p
+pini = Ldfact
+# P washout | 4 6 | sKvp / 1+sTvp
 wp = select(Tvp>0, Kvp*(u-xwp)/max(Tvp,0.001), 0)
 xwp. = (u-xwp)/max(Tvp,0.001)
-# Q washout sK/(1+sT) | 2 6
+# Q washout | 4 7 | sKvq / 1+sTvq
 wq = select(Tvq>0, Kvq*(u-xwq)/max(Tvq,0.001), 0)
 xwq. = (u-xwq)/max(Tvq,0.001)
-# P order | 3 3
-ap = Ldfact+droop+wp
-# Q order | 3 4
-aq = QPratio*Ldfact+wq
-# P (1+sTa)/(1+sTb) | 4 3
+# Initial Mvar | 4 8 | Mvarinit / MBase | green
+inc(Q0) = q
+qini = QPratio*Ldfact
+# P order | 5 5 | Σ
+ap = pini+droop+wp
+# Q order | 5 8 | Σ
+aq = qini+wq
+# P lead-lag | 6 5 | 1+sTap / 1+sTbp
 xlp. = (ap-xlp)/max(Tbp,0.001)
 yp = select(Tbp>0, xlp+Tap/max(Tbp,0.001)*(ap-xlp), ap)
-# Q (1+sTa)/(1+sTb) | 4 4
+# Q lead-lag | 6 8 | 1+sTaq / 1+sTbq
 xlq. = (aq-xlq)/max(Tbq,0.001)
 yq = select(Tbq>0, xlq+Taq/max(Tbq,0.001)*(aq-xlq), aq)
-# P voltage exponent | 5 3
-ipi = yp*pow(vf/V0,nP)/vf
-# Q voltage exponent | 5 4
-iqi = yq*pow(vf/V0,nQ)/vf
-# P current limits | 6 3
-ipo = lim(ipi, iplo, iphi)
-# Q current limits | 6 4
-iqo = lim(iqi, iqlo, iqhi)
-# P x fraction on | 7 3
-ipt = fracon*ipo
-# Q x fraction on | 7 4
-iqt = fracon*iqo
-# P lag 1/(1+sT) | 8 3
+# P voltage exponent | 7 5 | (Vfilt / Vinit)^nP
+pv = yp*pow(vf/V0,nP)
+# Q voltage exponent | 7 8 | (Vfilt / Vinit)^nQ
+qv = yq*pow(vf/V0,nQ)
+# P current | 8 5 | 1 / Vfilt
+ipi = pv/vf
+# Q current | 8 8 | 1 / Vfilt
+iqi = qv/vf
+# P x fraction on | 10 5 | ×
+ipt = ipo*fracon
+# Q x fraction on | 10 8 | ×
+iqt = iqo*fracon
+# P lag | 11 5 | 1 / 1+sTt
 xip. = (ipt-xip)/Tt
 ip = xip
-# Q lag 1/(1+sT) | 8 4
+# Q lag | 11 8 | 1 / 1+sTt
 xiq. = (iqt-xiq)/Tt
 iq = xiq
-# P in MW | 9 3
-Pext = P0*u*ip/Ldfact
-# Q in Mvar | 9 4
-Qext = P0*u*iq/Ldfact+Qx*sqr(u/V0)
+# P current in MW | 12 5 | MBase | green
+ipmw = P0*ip/Ldfact
+# Q current in Mvar | 12 8 | MBase | green
+iqmv = P0*iq/Ldfact
+# P in MW | 13 5 | π below
+Pext = ipmw*u
+# Q of the electronics | 13 8 | π
+qpe = iqmv*u
+# Fixed shunt | 13 9 | Qx·(Vterm/Vinit)² | green
+qsh = Qx*sqr(u/V0)
+# Q in Mvar | 14 8 | Σ below
+Qext = qpe+qsh
 """
 
 
@@ -429,24 +464,24 @@ _PERC2_STANDARD_UNUSED = ("TVLC3", "TVHC3")
 
 DSL_MODELS = {
     "perc1_dll": DslModel(
-        "PERC1", _DLL_PARAMS, _DLL_STATES, _DLL_INTERNALS,
+        "PERC1", _DLL_PARAMS, tuple(n for n in _STATES if n != "xlq"), _DLL_INTERNALS,
         "! PERC1 (DLL variant) load, generated by PERC Studio.\n" + _DLL_STAGES + _PERC1_DLL_LOGIC + _DLL_POWER,
         unused=tuple(n for n in PERC1_CON_ORDER if n not in _DLL_PARAMS)),
     "perc2_dll": DslModel(
-        "PERC2 DLL", _PERC2_DLL_PARAMS, (*_DLL_STATES, "xlq"),
-        (*_DLL_INTERNALS, "mcarm", "smu", "smo", "mcin", "rmu", "rmo", "lmu", "lmo"),
+        "PERC2 DLL", _PERC2_DLL_PARAMS, _STATES,
+        (*_DLL_INTERNALS, "yq", "mcarm", "smu", "smo", "mcin", "rmu", "rmo", "lmu", "lmo"),
         "! PERC2 DLL v2.3 load, generated by PERC Studio.\n" + _DLL_STAGES + _PERC2_DLL_LOGIC + _DLL_POWER,
         _prepare_perc2_dll, validate_perc2_dll, tuple(n for n in PERC2_DLL_CONS if n not in _PERC2_DLL_PARAMS)),
     "perc1_standard": DslModel(
-        "PERC1 standard", PERC1_STANDARD_CONS, _STANDARD_STATES, (*_STANDARD_INTERNALS, "offl", "tc", "win"),
+        "PERC1 standard", PERC1_STANDARD_CONS, _STATES, (*_STANDARD_INTERNALS, "offl", "tc", "win"),
         "! PERC1 standard (PSS/E PERCxx1U) load, generated by PERC Studio.\n"
         + _STANDARD_START + _PERC1_STANDARD_LOGIC + _STANDARD_POWER,
         _prepare_standard, validate_perc1_standard),
     "perc2_standard": DslModel(
-        "PERC2 standard", tuple(n for n in PERC2_STANDARD_CONS if n not in _PERC2_STANDARD_UNUSED), _STANDARD_STATES,
+        "PERC2 standard", tuple(n for n in PERC2_STANDARD_CONS if n not in _PERC2_STANDARD_UNUSED), _STATES,
         (*_STANDARD_INTERNALS, "fhz", "lvl", "lev", "a1", "a2", "a3", "al", "ah", "t1", "t2l", "t2h", "t3", "b1", "b2l",
          "b2h", "b3", "p1", "p2l", "p2h", "p3", "d1", "d2l", "d2h", "d3", "q1", "q2l", "q2h", "q3", "vlr", "vhr", "win",
-         "r1", "r2l", "r2h", "k1", "k2l", "iqr"),
+         "r1", "r2l", "r2h", "k1", "k2l", "iplo", "iphi", "iqlo", "iqhi", "iqr"),
         "! PERC2 standard (PSS/E PERCxx2U) load, generated by PERC Studio.\n"
         + _STANDARD_START + _PERC2_STANDARD_LOGIC + _STANDARD_POWER,
         _prepare_perc2_standard, validate_perc2_standard, _PERC2_STANDARD_UNUSED),
